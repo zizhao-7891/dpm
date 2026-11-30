@@ -12,6 +12,7 @@ using Microsoft.Win32.SafeHandles;
 internal static class Program
 {
     private const string SourceDirectory = "/etc/dpm/sources.list.d";
+    private const string NoPurgeFile = "/etc/dpm/no-purge.list";
     private const string CacheDirectory = "/var/cache/dpm";
     private const string IndexDirectory = CacheDirectory + "/list";
     private const string PackageDirectory = CacheDirectory + "/deb";
@@ -60,6 +61,13 @@ internal static class Program
         new("Princeton", "https://mirror.math.princeton.edu/pub/ubuntu/", "https://mirror.math.princeton.edu/pub/ubuntu/"),
         new("OSUOSL", "https://ubuntu.osuosl.org/ubuntu/", "https://ubuntu.osuosl.org/ubuntu/")
     ];
+    private static readonly string[] DefaultNoPurgePackages =
+    [
+        "dpkg",
+        "systemd",
+        "systemd-sysv",
+        "linux-image-*"
+    ];
     private static readonly HttpClient Http = new(new HttpClientHandler
     {
         AllowAutoRedirect = true
@@ -85,6 +93,7 @@ internal static class Program
         var assumeNo = args.Any(argument => argument is "-n" or "--no");
         var fixBroken = args.Any(argument => argument is "-f" or "-fix" or "--fix-broken");
         var noAutoRemove = args.Contains("--no-autoremove", StringComparer.Ordinal);
+        var force = args.Contains("--force", StringComparer.Ordinal);
         Verbose = args.Any(argument => argument is "--verbose" or "--all-log");
         if (assumeYes && assumeNo)
         {
@@ -96,7 +105,7 @@ internal static class Program
             : assumeNo ? ConfirmationMode.No : ConfirmationMode.Prompt;
         args = args.Where(argument =>
             argument is not ("-y" or "--yes" or "-n" or "--no" or "-f" or "-fix" or "--fix-broken" or
-                "--no-autoremove" or "--verbose" or "--all-log"))
+                "--no-autoremove" or "--force" or "--verbose" or "--all-log"))
             .ToArray();
         if (fixBroken && args.Length == 0)
             args = ["fix"];
@@ -120,6 +129,11 @@ internal static class Program
         if (noAutoRemove && args[0] is not ("remove" or "uninstall" or "purge"))
         {
             Console.Error.WriteLine("Error: --no-autoremove can only be used with remove, uninstall, or purge.");
+            return 2;
+        }
+        if (force && args[0] is not ("remove" or "uninstall" or "purge"))
+        {
+            Console.Error.WriteLine("Error: --force can only be used with remove, uninstall, or purge.");
             return 2;
         }
 
@@ -167,11 +181,11 @@ internal static class Program
                 case "remove":
                 case "uninstall":
                     if (args.Length < 2) throw new ArgumentException("Usage: dpm remove PACKAGE [PACKAGE ...]");
-                    await RemoveAsync(args[1..], false, noAutoRemove);
+                    await RemoveAsync(args[1..], false, noAutoRemove, force);
                     break;
                 case "purge":
                     if (args.Length < 2) throw new ArgumentException("Usage: dpm purge PACKAGE [PACKAGE ...]");
-                    await RemoveAsync(args[1..], true, noAutoRemove);
+                    await RemoveAsync(args[1..], true, noAutoRemove, force);
                     break;
                 case "hold":
                     if (args.Length < 2) throw new ArgumentException("Usage: dpm hold PACKAGE|PATTERN [...]");
@@ -298,9 +312,9 @@ internal static class Program
               dpm -f | -fix             (alias for fix)
               dpm -f install PACKAGE... (repair existing dependencies and install packages)
               dpm reinstall PACKAGE|PATTERN
-              dpm remove PACKAGE|PATTERN [...] [--no-autoremove]
+              dpm remove PACKAGE|PATTERN [...] [--no-autoremove] [--force]
               dpm uninstall PACKAGE|PATTERN [...] (alias for remove)
-              dpm purge PACKAGE|PATTERN [...] [--no-autoremove] (remove packages and their configuration files)
+              dpm purge PACKAGE|PATTERN [...] [--no-autoremove] [--force] (remove packages and their configuration files)
               dpm hold PACKAGE|PATTERN [...] (prevent packages from being upgraded)
               dpm unhold PACKAGE|PATTERN [...] (allow packages to be upgraded again)
               dpm upgrade [PACKAGE|PATTERN]
@@ -315,6 +329,7 @@ internal static class Program
               -n, --no                  automatically cancel package/cache changes
               -f, -fix, --fix-broken    repair broken dependencies
               --no-autoremove           keep automatic orphan dependencies during remove/purge
+              --force                   allow removing packages listed in /etc/dpm/no-purge.list
               --verbose                 show detailed diagnostic output
               --all-log                 alias for --verbose
             """);
@@ -1335,7 +1350,8 @@ internal static class Program
     private static async Task RemoveAsync(
         IReadOnlyList<string> packageNames,
         bool purge,
-        bool noAutoRemove)
+        bool noAutoRemove,
+        bool force)
     {
         var installed = await GetInstalledAsync();
         var dpmStates = ReadDpmPackages();
@@ -1373,10 +1389,31 @@ internal static class Program
             removalSet.UnionWith(matches);
         }
 
+        var noPurgePackages = ReadNoPurgePackages();
+        var protectedPackages = removalSet
+            .Where(name => IsNoPurgePackage(name, noPurgePackages))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (protectedPackages.Count > 0 && !force)
+        {
+            PrintRemovalPackageNames(removalSet, purge);
+            Console.Error.WriteLine("警告：不允许这么做，该软件包已被列入禁止卸载名单。");
+            throw new InvalidOperationException("卸载操作已被禁止。");
+        }
+
         var autoInstalled = ReadAutoInstalledPackages();
-        var orphans = noAutoRemove ? [] : FindOrphanPackages(installed, autoInstalled, removalSet);
+        var orphans = noAutoRemove
+            ? []
+            : FindOrphanPackages(installed, autoInstalled, removalSet, noPurgePackages);
         removalSet.UnionWith(orphans);
         var dependents = FindBlockingDependents(installed, removalSet);
+        if (protectedPackages.Count > 0)
+        {
+            PrintRemovalPackageNames(removalSet, purge);
+            Console.Error.WriteLine("警告：该软件包已被列入禁止卸载名单，但是如你所愿，该软件包将会卸载。");
+            if (!ConfirmForceRemoval())
+                return;
+        }
         if (dependents.Count > 0)
         {
             var details = string.Join(
@@ -1406,8 +1443,10 @@ internal static class Program
             .OrderBy(change => change.Name, StringComparer.Ordinal)
             .ToList();
         var action = purge ? "彻底清除" : "卸载";
-        if (!ConfirmPackageChanges(action, changes))
+        if (protectedPackages.Count == 0 && !ConfirmPackageChanges(action, changes))
+        {
             return;
+        }
 
         var systemInstalled = await GetSystemInstalledAsync();
         var removalOrder = OrderPackagesForRemoval(installed, removalSet);
@@ -2903,14 +2942,17 @@ internal static class Program
     private static HashSet<string> FindOrphanPackages(
         IReadOnlyDictionary<string, InstalledPackage> installed,
         IReadOnlySet<string> autoInstalled,
-        IReadOnlySet<string> removed)
+        IReadOnlySet<string> removed,
+        IReadOnlySet<string> noPurgePackages)
     {
         var dependencyIndex = BuildInstalledDependencyIndex(installed);
         var reachable = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<string>();
         foreach (var packageName in installed.Keys)
         {
-            if (!removed.Contains(packageName) && !IsAutoInstalled(packageName, autoInstalled))
+            if (!removed.Contains(packageName) &&
+                (!IsAutoInstalled(packageName, autoInstalled) ||
+                 IsNoPurgePackage(packageName, noPurgePackages)))
             {
                 reachable.Add(packageName);
                 pending.Enqueue(packageName);
@@ -2958,6 +3000,7 @@ internal static class Program
         return installed.Keys
             .Where(name => IsAutoInstalled(name, autoInstalled) &&
                            !removed.Contains(name) &&
+                           !IsNoPurgePackage(name, noPurgePackages) &&
                            !reachable.Contains(name))
             .ToHashSet(StringComparer.Ordinal);
     }
@@ -3117,6 +3160,24 @@ internal static class Program
     {
         return ReadPackageStateFile(HeldPackagesFile);
     }
+
+    private static HashSet<string> ReadNoPurgePackages()
+    {
+        var packages = new HashSet<string>(DefaultNoPurgePackages, StringComparer.Ordinal);
+        if (!File.Exists(NoPurgeFile))
+            return packages;
+
+        foreach (var line in File.ReadLines(NoPurgeFile))
+        {
+            var package = line.Split('#', 2)[0].Trim();
+            if (package.Length > 0)
+                packages.Add(package);
+        }
+        return packages;
+    }
+
+    private static bool IsNoPurgePackage(string packageName, IEnumerable<string> noPurgePackages) =>
+        noPurgePackages.Any(pattern => MatchesPackageName(packageName, pattern));
 
     private static bool IsPackageHeld(string packageName, IReadOnlySet<string> heldPackages) =>
         heldPackages.Any(heldName =>
@@ -3748,6 +3809,29 @@ internal static class Program
         Console.WriteLine($"共 {changes.Count} 个软件包。");
 
         return ConfirmAction("是否继续？[y/N] ");
+    }
+
+    private static void PrintRemovalPackageNames(IEnumerable<string> packageNames, bool purge)
+    {
+        Console.WriteLine($"下列软件包将会{(purge ? "彻底清除" : "卸载")}：");
+        foreach (var packageName in packageNames.Order(StringComparer.Ordinal))
+            Console.WriteLine($"  {packageName}");
+    }
+
+    private static bool ConfirmForceRemoval()
+    {
+        Console.Write("确认操作吗？[y/N] ");
+        if (Console.IsInputRedirected)
+        {
+            Console.WriteLine("检测到非交互输入，默认取消操作。");
+            return false;
+        }
+
+        var response = Console.ReadLine()?.Trim();
+        if (response is "y" or "Y" or "yes" or "YES" or "是")
+            return true;
+        Console.WriteLine("已取消。");
+        return false;
     }
 
     private static bool ConfirmAction(string prompt)

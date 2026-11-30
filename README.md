@@ -106,9 +106,9 @@ dpm -f                    # alias for fix
 dpm -fix                  # alias for fix
 dpm -f install PACKAGE... # repairs dependencies and installs requested packages
 dpm reinstall PACKAGE|PATTERN
-dpm remove PACKAGE|PATTERN [...] [--no-autoremove]
-dpm uninstall PACKAGE|PATTERN [...] # alias for remove
-dpm purge PACKAGE|PATTERN [...] [--no-autoremove] # removes packages and their configuration files
+dpm remove PACKAGE|PATTERN [...] [--no-autoremove] [--force]
+dpm uninstall PACKAGE|PATTERN [...] [--force] # alias for remove
+dpm purge PACKAGE|PATTERN [...] [--no-autoremove] [--force] # removes packages and their configuration files
 dpm hold PACKAGE|PATTERN [...] # prevents matching packages from being upgraded
 dpm unhold PACKAGE|PATTERN [...] # allows matching packages to be upgraded again
 dpm upgrade [PACKAGE|PATTERN]
@@ -123,6 +123,15 @@ dpm search TERM
 `--verbose` prints diagnostic details such as repository/index cache decisions,
 dependency plans, download and checksum activity, and subprocess output. It can
 appear before or after the command. `--all-log` is an alias for `--verbose`.
+
+Packages listed in `/etc/dpm/no-purge.list` are protected from `remove`,
+`uninstall`, `purge`, and automatic orphan removal. The list is a dpkg
+configuration file and ships with `dpkg`, `systemd`, `systemd-sysv`, and
+`linux-image-*`; `*` matches any suffix. Add package names or wildcard patterns
+on separate lines to protect additional packages. Protected packages remain
+eligible for upgrades. To explicitly remove one, pass `--force`; dpm displays
+the removal plan, prints a warning, and requires the interactive
+`确认操作吗？[y/N]` prompt. `--yes` does not bypass this extra confirmation.
 
 Before installs, reinstalls, and upgrades, dpm resolves `Pre-Depends`, `Depends`,
 `Provides`, and `Recommends`, then audits `Conflicts` and `Breaks` across the

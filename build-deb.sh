@@ -2,7 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-VERSION=${VERSION:-0.1.56}
+VERSION=${VERSION:-0.1.57}
 ARCH=${ARCH:-arm64}
 OUTPUT="$ROOT/dist"
 STAGE="$ROOT/.package-root"
@@ -43,6 +43,7 @@ mkdir -p "$OUTPUT" "$STAGE/DEBIAN" "$STAGE/etc/dpm/sources.list.d" "$STAGE/usr/b
 install -m 0755 "$PUBLISH/dpm" "$STAGE/usr/bin/dpm"
 install -m 0644 "$ROOT/README.md" "$STAGE/usr/share/doc/dpm/README.md"
 install -m 0644 "$ROOT/tuna.list" "$STAGE/usr/share/doc/dpm/examples/tuna.list"
+install -m 0644 "$ROOT/no-purge.list" "$STAGE/etc/dpm/no-purge.list"
 mkdir -p "$STAGE/usr/share/dpm/locale/zh_CN/LC_MESSAGES" "$STAGE/usr/share/dpm/locale/en/LC_MESSAGES"
 python3 - "$ROOT/po/dpm.zh_CN.po" "$STAGE/usr/share/dpm/locale/zh_CN/LC_MESSAGES/dpm.mo" \
     "$ROOT/po/dpm.en.po" "$STAGE/usr/share/dpm/locale/en/LC_MESSAGES/dpm.mo" <<'PY'
@@ -126,6 +127,8 @@ Depends: libc6, dpkg, gpgv, xz-utils, gzip, bzip2, zstd, lz4
 Description: lightweight Debian package manager
  A C# package manager for signed Debian repositories.
 EOF
+
+printf '%s\n' '/etc/dpm/no-purge.list' > "$STAGE/DEBIAN/conffiles"
 
 dpkg-deb --root-owner-group --build "$STAGE" "$OUTPUT/dpm_${VERSION}_${ARCH}.deb"
 echo "Package created: $OUTPUT/dpm_${VERSION}_${ARCH}.deb"

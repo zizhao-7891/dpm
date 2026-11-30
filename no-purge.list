@@ -1,0 +1,5 @@
+# Packages protected from removal and purge by dpm.
+dpkg
+systemd
+systemd-sysv
+linux-image-*
