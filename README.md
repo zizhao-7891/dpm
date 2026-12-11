@@ -47,9 +47,10 @@ a default source was preconfigured.
 ### 主题（Breeze / 系统主题）
 
 GUI 包依赖 **`breeze-gtk-theme`**，安装 dpm 即自动带上 Breeze GTK 主题，
-`dpm gui` 默认**开箱即 Breeze 外观**（检测到 Breeze 主题时主动启用），
-最小化/最大化/关闭按钮由窗口管理器绘制。设置 `GTK_THEME` 环境变量可换
-其他主题。其他桌面环境想用商店皮肤可 `--theme=store`。
+`dpm gui` 默认**开箱即 Breeze 外观**（检测到 Breeze 主题时主动启用）。
+窗口采用 **Firefox 式 CSD 自绘标题栏**：标题、搜索框、最小化/最大化/关闭
+按钮全部画在窗口内部，不依赖窗口管理器装饰，任何桌面下观感一致。
+设置 `GTK_THEME` 环境变量可换其他主题；`--theme=store` 可切商店皮肤。
 
 - `dpm gui --theme=system` — 强制跟随系统主题（Breeze 等）
 - `dpm gui --theme=store` — 强制商店皮肤

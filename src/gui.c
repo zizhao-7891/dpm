@@ -764,7 +764,8 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
         GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    /* 窗口：系统模式不用 CSD 标题栏，让窗口管理器（如 KWin）画 Breeze 最小化/最大化/关闭 */
+    /* 窗口：Firefox 式 CSD —— 标题栏 + 最小化/最大化/关闭全部自绘在窗口内部，
+     * 不依赖窗口管理器装饰；按钮由 GTK 主题渲染（Breeze 主题是依赖，保证可用） */
     g_app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(g_app.window), "dpm 软件商店");
     gtk_window_set_default_size(GTK_WINDOW(g_app.window), 1000, 700);
@@ -777,27 +778,14 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_style_context_add_class(gtk_widget_get_style_context(search_btn), "suggested-action");
     g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
 
-    GtkWidget *top_area = NULL;
-    if (store_skin) {
-        /* 商店皮肤：CSD HeaderBar（蓝色渐变） */
-        GtkWidget *header = gtk_header_bar_new();
-        gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
-        gtk_header_bar_set_title(GTK_HEADER_BAR(header), "dpm 软件商店");
-        gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), "Debian / Ubuntu 软件包管理");
-        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
-        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
-        gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
-    } else {
-        /* 系统主题（Breeze）：普通标题栏交给窗口管理器，搜索框放正文顶部 */
-        GtkWidget *search_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        gtk_widget_set_margin_start(search_bar, 10);
-        gtk_widget_set_margin_end(search_bar, 10);
-        gtk_widget_set_margin_top(search_bar, 8);
-        gtk_widget_set_margin_bottom(search_bar, 4);
-        gtk_box_pack_start(GTK_BOX(search_bar), g_app.search_entry, TRUE, TRUE, 0);
-        gtk_box_pack_start(GTK_BOX(search_bar), search_btn, FALSE, FALSE, 0);
-        top_area = search_bar;
-    }
+    /* CSD HeaderBar：标题 + 搜索框 + 窗口按钮（最小化/最大化/关闭）都在窗口内 */
+    GtkWidget *header = gtk_header_bar_new();
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+    gtk_header_bar_set_title(GTK_HEADER_BAR(header), "dpm 软件商店");
+    gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), "Debian / Ubuntu 软件包管理");
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
+    gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
 
     /* 主体 */
     GtkWidget *notebook = gtk_notebook_new();
@@ -806,7 +794,6 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_tasks_tab(), gtk_label_new("  任务  "));
 
     GtkWidget *mainbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    if (top_area) gtk_box_pack_start(GTK_BOX(mainbox), top_area, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(mainbox), notebook, TRUE, TRUE, 0);
 
     /* 总进度条 */
