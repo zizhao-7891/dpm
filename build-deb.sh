@@ -131,7 +131,8 @@ PY
     find "$STAGE" -type d -exec chmod 0755 {} +
 
     GUI_DEP=""
-    [ "$WITH_GUI" = "1" ] && GUI_DEP=", libgtk-3-0"
+    # breeze-gtk-theme：Breeze 外观（Debian/Ubuntu 通用包名），装包即得 Breeze 主题
+    [ "$WITH_GUI" = "1" ] && GUI_DEP=", libgtk-3-0, breeze-gtk-theme"
     cat > "$STAGE/DEBIAN/control" <<EOF
 Package: dpm
 Version: $VERSION

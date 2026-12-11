@@ -115,6 +115,10 @@ static gboolean use_store_skin(int argc, char **argv) {
     const char *xdg = getenv("XDG_CURRENT_DESKTOP");
     if (getenv("KDE_FULL_SESSION") || (xdg && strcasestr(xdg, "KDE")))
         return FALSE;
+    /* breeze-gtk-theme 已作为依赖安装：只要 Breeze 主题存在就用它 */
+    if (g_file_test("/usr/share/themes/Breeze", G_FILE_TEST_IS_DIR) ||
+        g_file_test("/usr/share/themes/Breeze-Dark", G_FILE_TEST_IS_DIR))
+        return FALSE;
     GtkSettings *gs = gtk_settings_get_default();
     if (gs) {
         gchar *name = NULL;
@@ -746,6 +750,15 @@ int dpm_gui_main(int argc, char **argv) {
 
     /* CSS 主题：商店皮肤完整覆盖；系统模式（Breeze 等）只做布局微调 */
     gboolean store_skin = use_store_skin(argc, argv);
+    if (!store_skin && !getenv("GTK_THEME")) {
+        /* 主题依赖保证 Breeze 已安装：主动启用，任何桌面下开箱即 Breeze 外观 */
+        const char *pick = g_file_test("/usr/share/themes/Breeze", G_FILE_TEST_IS_DIR)
+                           ? "Breeze" : NULL;
+        if (pick) {
+            GtkSettings *gs = gtk_settings_get_default();
+            g_object_set(gs, "gtk-theme-name", pick, NULL);
+        }
+    }
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, store_skin ? DPM_CSS : DPM_CSS_MIN, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),

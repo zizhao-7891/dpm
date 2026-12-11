@@ -1,3 +1,16 @@
+# dpm v0.2.3 — Breeze 主题开箱即用
+
+## v0.2.3 亮点
+
+### Breeze 主题成为依赖
+- GUI 包依赖 `breeze-gtk-theme`（Debian/Ubuntu 通用包名）：安装 dpm 即自动
+  带上 Breeze GTK 主题，开箱即是 Breeze 外观。
+- GUI 检测到 Breeze 主题时主动启用（`gtk-theme-name=Breeze`），任何桌面
+  环境下默认就是 Breeze；设置 `GTK_THEME` 环境变量可覆盖。
+- 商店皮肤仍可选：`dpm gui --theme=store`。
+
+---
+
 # dpm v0.2.2 — 跟随 Breeze / 系统主题
 
 ## v0.2.2 亮点
