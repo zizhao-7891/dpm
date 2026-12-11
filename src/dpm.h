@@ -123,6 +123,8 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
                       long range_start, long range_end, const char *user_agent);
 /* 下载到内存；返回 malloc 的缓冲区（需 free），len 输出长度 */
 char *dpm_http_get(const char *url, size_t *out_len, const char *user_agent);
+/* 快速探测 URL 可达性（HEAD）；返回 HTTP 状态码，不可达 -1 */
+long dpm_http_probe(const char *url, long timeout_sec);
 
 /* ============================ 轻量 JSON ============================ */
 /* 极简 JSON 值：对象/数组/字符串，够本项目持久化使用 */
@@ -283,6 +285,7 @@ DpmPkgState *dpm_state_find(DpmPkgState *arr, size_t count, const char *name);
 RepositorySource *read_sources(size_t *out_count);
 void free_sources(RepositorySource *arr, size_t count);
 int cmd_source(const char *const *args, int argc);
+int cmd_init_sources(void);
 
 /* --- 仓库/索引 (repo.c) --- */
 int cmd_update(void);

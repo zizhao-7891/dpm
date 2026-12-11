@@ -135,6 +135,8 @@ int dpm_cli_main(int argc, char **argv) {
         result = cmd_change_all_mirrors();
     } else if (!strcmp(cmd, "source")) {
         result = cmd_source((const char *const *)args, ac);
+    } else if (!strcmp(cmd, "init-sources")) {
+        result = cmd_init_sources();
     } else if (!strcmp(cmd, "install")) {
         if (ac < 2 && !fix_broken) { fprintf(stderr, "用法: dpm install PACKAGE [...]\n"); result = 2; }
         else {

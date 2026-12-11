@@ -5,6 +5,7 @@
 #include <curl/curl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct {
     FILE *f;
@@ -12,6 +13,31 @@ typedef struct {
     size_t len, cap;
     bool to_memory;
 } WriteCtx;
+
+/* 进度上下文：向 stderr 输出机器可解析进度行（GUI 依赖此协议） */
+typedef struct {
+    const char *label;
+    double last_out;
+} ProgCtx;
+
+static double prog_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static int xferinfo_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                       curl_off_t ultotal, curl_off_t ulnow) {
+    ProgCtx *pc = (ProgCtx *)clientp;
+    (void)ultotal; (void)ulnow;
+    double now = prog_now();
+    if (dlnow < dltotal && now - pc->last_out < 0.15) return 0;
+    pc->last_out = now;
+    int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : -1;
+    fprintf(stderr, "#dpm-progress download %d %s\n", pct, pc->label);
+    fflush(stderr);
+    return 0;
+}
 
 static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
     WriteCtx *ctx = (WriteCtx *)userdata;
@@ -53,6 +79,13 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+    /* 进度输出（GUI 解析 #dpm-progress 行） */
+    const char *label = strrchr(url, '/');
+    label = label ? label + 1 : url;
+    ProgCtx pctx = { .label = label, .last_out = 0 };
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &pctx);
     struct curl_slist *headers = NULL;
     if (range_start >= 0) {
         char range[64];
@@ -97,4 +130,20 @@ char *dpm_http_get(const char *url, size_t *out_len, const char *ua) {
     }
     if (out_len) *out_len = ctx.len;
     return ctx.mem;
+}
+
+/* 快速探测 URL 可达性（HEAD 请求）；返回 HTTP 状态码（>=200 可用），不可达返回 -1 */
+long dpm_http_probe(const char *url, long timeout_sec) {
+    CURL *curl = new_handle(NULL);
+    if (!curl) return -1;
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_sec > 0 ? timeout_sec : 5L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, timeout_sec > 0 ? timeout_sec : 5L);
+    CURLcode rc = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    if (rc != CURLE_OK) return -1;
+    return code;
 }

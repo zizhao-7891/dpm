@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=dpm 软件商店
+Name[en]=dpm Store
+GenericName=软件包管理器
+GenericName[en]=Package Manager
+Comment=搜索、安装和管理 Debian/Ubuntu 软件包
+Comment[en]=Search, install and manage Debian/Ubuntu packages
+Exec=dpm gui
+Icon=dpm
+Terminal=false
+Type=Application
+Categories=System;PackageManager;Settings;
+Keywords=apt;deb;package;install;软件包;安装;
+StartupNotify=true
+StartupWMClass=dpm

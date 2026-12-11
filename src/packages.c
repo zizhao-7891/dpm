@@ -20,8 +20,11 @@ static Paragraph *parse_paragraphs(const char *text, size_t *out_count) {
     StrMap cur; sm_init(&cur);
     char *last_key = NULL;
     char *line_copy = dpm_strdup(text ? text : "");
-    char *save = NULL;
-    for (char *raw = strtok_r(line_copy, "\n", &save); raw; raw = strtok_r(NULL, "\n", &save)) {
+    /* 手动按 \n 分行（strtok 会吞掉空行，而空行是段落分隔符） */
+    for (char *p = line_copy; *p; ) {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = '\0';
+        char *raw = p;
         size_t len = strlen(raw);
         if (len && raw[len-1] == '\r') raw[len-1] = '\0';
         if (*raw == '\0') {
@@ -31,6 +34,8 @@ static Paragraph *parse_paragraphs(const char *text, size_t *out_count) {
                 sm_init(&cur);
                 free(last_key); last_key = NULL;
             }
+            if (!nl) break;
+            p = nl + 1;
             continue;
         }
         if (isspace((unsigned char)raw[0]) && last_key) {
@@ -46,13 +51,15 @@ static Paragraph *parse_paragraphs(const char *text, size_t *out_count) {
             free(joined); free(trimmed);
         } else {
             char *colon = strchr(raw, ':');
-            if (!colon || colon == raw) continue;
+            if (!colon || colon == raw) { if (!nl) break; p = nl + 1; continue; }
             char *key = dpm_strndup(raw, (size_t)(colon - raw));
             char *val = dpm_trim(colon + 1);
             sm_put(&cur, key, val);
             free(last_key); last_key = dpm_strdup(key);
             free(key); free(val);
         }
+        if (!nl) break;
+        p = nl + 1;
     }
     if (cur.count > 0) {
         if (count == cap) { cap *= 2; paras = realloc(paras, cap * sizeof(Paragraph)); }
@@ -115,12 +122,11 @@ void load_packages(DpmCtx *ctx) {
     size_t allcap = 0;
     for (size_t fi = 0; fi < files.count; fi++) {
         const char *idx = files.items[fi];
-        char *dot = strrchr(idx, '.');
-        char *base = dot ? dpm_strndup(idx, (size_t)(dot - idx)) : dpm_strdup(idx);
-        char *sourcefile = dpm_strcat2(base, ".source");
+        /* 伴随文件：<name>.Packages.source / <name>.Packages.meta（与 update_one_index 写入一致） */
+        char *sourcefile = dpm_strcat2(idx, ".source");
         char *sourceuri = dpm_read_file_text(sourcefile);
-        free(sourcefile); free(base);
-        if (!sourceuri) { free(sourceuri); continue; }
+        free(sourcefile);
+        if (!sourceuri) continue;
         char *text = dpm_read_file_text(idx);
         if (!text) { free(sourceuri); continue; }
         size_t pc;
@@ -296,6 +302,10 @@ static char *download_one(Package *p) {
 StrVec download_packages(Package *pkgs, size_t count) {
     StrVec result; sv_init(&result);
     for (size_t i = 0; i < count; i++) {
+        /* 批次进度：GUI 用它显示总进度（单文件百分比由 http 层输出） */
+        int pct = (int)(i * 100 / (count ? count : 1));
+        fprintf(stderr, "#dpm-progress download %d [%zu/%zu] %s\n", pct, i + 1, count, pkgs[i].name);
+        fflush(stderr);
         char *path = download_one(&pkgs[i]);
         if (!path) {
             fprintf(stderr, "错误: 无法下载软件包 %s\n", pkgs[i].name);
@@ -306,6 +316,8 @@ StrVec download_packages(Package *pkgs, size_t count) {
         sv_push_owned(&result, path);
         printf("已下载: %s\n", path);
     }
+    fprintf(stderr, "#dpm-progress download 100 [%zu/%zu] 完成\n", count, count);
+    fflush(stderr);
     return result;
 }
 

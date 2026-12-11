@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- dpm 图标：购物袋 + 软件包盒子，蓝色主题（spark-store 风格） -->
+  <defs>
+    <linearGradient id="bag" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#42a5f5"/>
+      <stop offset="1" stop-color="#1565c0"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e3f2fd"/>
+    </linearGradient>
+  </defs>
+  <!-- 购物袋 -->
+  <path d="M26 42 h76 l-7 62 a10 10 0 0 1 -10 9 h-42 a10 10 0 0 1 -10 -9 z" fill="url(#bag)"/>
+  <!-- 提手 -->
+  <path d="M45 42 v-8 a19 19 0 0 1 38 0 v8" fill="none" stroke="#1565c0" stroke-width="8" stroke-linecap="round"/>
+  <!-- 软件包盒子 -->
+  <rect x="42" y="58" width="44" height="36" rx="5" fill="url(#box)"/>
+  <rect x="42" y="58" width="44" height="10" rx="4" fill="#90caf9"/>
+  <path d="M64 62 v28 M50 76 h28" stroke="#1976d2" stroke-width="4" stroke-linecap="round"/>
+</svg>

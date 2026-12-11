@@ -210,3 +210,142 @@ int cmd_source(const char *const *args, int argc) {
     fprintf(stderr, "错误: 未知的 source 子命令 '%s'。\n", sub);
     return 2;
 }
+
+/* ============ init-sources：按当前发行版生成默认软件源 ============
+ * 解决 Ubuntu/Debian 等 deb 系通用性：读 /etc/os-release，
+ * 写 /etc/dpm/sources.list.d/repo.list（正确发行版+代号）。
+ */
+int cmd_init_sources(void) {
+    char *text = dpm_read_file_text("/etc/os-release");
+    if (!text) {
+        fprintf(stderr, "错误: 无法读取 /etc/os-release。\n");
+        return 1;
+    }
+    /* 解析字段 */
+    char *id = NULL, *id_like = NULL, *codename = NULL, *ubuntu_codename = NULL, *pretty = NULL;
+    for (char *line = text; *line; ) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        char *eq = strchr(line, '=');
+        if (eq) {
+            *eq = '\0';
+            char *val = eq + 1;
+            size_t len = strlen(val);
+            if (len >= 2 && val[0] == '"' && val[len-1] == '"') { val[len-1] = '\0'; val++; }
+            if (dpm_streq(line, "ID")) id = dpm_strdup(val);
+            else if (dpm_streq(line, "ID_LIKE")) id_like = dpm_strdup(val);
+            else if (dpm_streq(line, "VERSION_CODENAME")) codename = dpm_strdup(val);
+            else if (dpm_streq(line, "UBUNTU_CODENAME")) ubuntu_codename = dpm_strdup(val);
+            else if (dpm_streq(line, "PRETTY_NAME")) pretty = dpm_strdup(val);
+        }
+        if (!nl) break;
+        line = nl + 1;
+    }
+    free(text);
+    if (!id) { fprintf(stderr, "错误: /etc/os-release 缺少 ID 字段。\n"); return 1; }
+
+    /* 判定发行版家族 */
+    bool is_ubuntu = dpm_streq(id, "ubuntu") ||
+                     (id_like && (strcasestr(id_like, "ubuntu")));
+    bool is_debian = !is_ubuntu && (dpm_streq(id, "debian") ||
+                     (id_like && strcasestr(id_like, "debian")));
+    if (!is_ubuntu && !is_debian) {
+        /* 未知 deb 系也按 debian 处理，但给出警告 */
+        fprintf(stderr, "警告: 未识别的发行版 '%s'，按 Debian 兼容模式配置。\n", id);
+        is_debian = true;
+    }
+
+    /* 代号：Ubuntu 系优先 UBUNTU_CODENAME（Mint 等衍生版） */
+    const char *suite = NULL;
+    if (is_ubuntu) suite = ubuntu_codename ? ubuntu_codename : codename;
+    else suite = codename;
+    if (!suite || !*suite) {
+        fprintf(stderr, "错误: 无法确定发行版代号 (VERSION_CODENAME)。\n");
+        free(id); free(id_like); free(codename); free(ubuntu_codename); free(pretty);
+        return 1;
+    }
+
+    /* 生成源内容：自动探测可用镜像（官方源国内常不可达，内置国内镜像候选） */
+    typedef struct { const char *main_uri; const char *sec_uri; } SrcCand;
+    static const SrcCand ubuntu_cands[] = {
+        {"https://mirrors.aliyun.com/ubuntu/", "https://mirrors.aliyun.com/ubuntu/"},
+        {"https://mirrors.tuna.tsinghua.edu.cn/ubuntu/", "https://mirrors.tuna.tsinghua.edu.cn/ubuntu/"},
+        {"https://mirrors.ustc.edu.cn/ubuntu/", "https://mirrors.ustc.edu.cn/ubuntu/"},
+        {"https://mirrors.huaweicloud.com/ubuntu/", "https://mirrors.huaweicloud.com/ubuntu/"},
+        {"https://mirrors.cloud.tencent.com/ubuntu/", "https://mirrors.cloud.tencent.com/ubuntu/"},
+        {"http://archive.ubuntu.com/ubuntu/", "http://archive.ubuntu.com/ubuntu/"},
+        {NULL, NULL}
+    };
+    static const SrcCand debian_cands[] = {
+        {"https://mirrors.aliyun.com/debian/", "https://mirrors.aliyun.com/debian-security/"},
+        {"https://mirrors.tuna.tsinghua.edu.cn/debian/", "https://mirrors.tuna.tsinghua.edu.cn/debian-security/"},
+        {"https://mirrors.ustc.edu.cn/debian/", "https://mirrors.ustc.edu.cn/debian-security/"},
+        {"https://mirrors.huaweicloud.com/debian/", "https://mirrors.huaweicloud.com/debian-security/"},
+        {"https://mirrors.cloud.tencent.com/debian/", "https://mirrors.cloud.tencent.com/debian-security/"},
+        {"http://deb.debian.org/debian/", "http://deb.debian.org/debian-security/"},
+        {NULL, NULL}
+    };
+    const SrcCand *cands = is_ubuntu ? ubuntu_cands : debian_cands;
+    printf("正在探测可用镜像源...\n");
+    const char *main_uri = NULL, *sec_uri = NULL;
+    for (int i = 0; cands[i].main_uri; i++) {
+        char *probe = NULL;
+        if (asprintf(&probe, "%sdists/%s/InRelease", cands[i].main_uri, suite) < 0) continue;
+        long code = dpm_http_probe(probe, 6);
+        free(probe);
+        if (code >= 200 && code < 400) {
+            main_uri = cands[i].main_uri;
+            sec_uri = cands[i].sec_uri;
+            printf("  可用: %s (HTTP %ld)\n", main_uri, code);
+            break;
+        }
+        printf("  不可用: %s\n", cands[i].main_uri);
+    }
+    if (!main_uri) {
+        /* 全部探测失败则退回第一个候选（后续 update 会报具体错误） */
+        main_uri = cands[0].main_uri;
+        sec_uri = cands[0].sec_uri;
+        fprintf(stderr, "警告: 所有镜像探测失败，使用默认镜像 %s。\n", main_uri);
+    }
+
+    char *content = NULL;
+    if (is_ubuntu) {
+        if (asprintf(&content,
+            "# dpm 默认软件源 - 由 'dpm init-sources' 按 %s 生成\n"
+            "deb %s %s main restricted universe multiverse\n"
+            "deb %s %s-updates main restricted universe multiverse\n"
+            "deb %s %s-security main restricted universe multiverse\n",
+            pretty ? pretty : "Ubuntu",
+            main_uri, suite, main_uri, suite, main_uri, suite) < 0) content = NULL;
+    } else {
+        /* Debian: bookworm+ 有 non-free-firmware 组件 */
+        const char *comps = "main contrib non-free non-free-firmware";
+        if (asprintf(&content,
+            "# dpm 默认软件源 - 由 'dpm init-sources' 按 %s 生成\n"
+            "deb %s %s %s\n"
+            "deb %s %s-updates %s\n"
+            "deb %s %s-security %s\n",
+            pretty ? pretty : "Debian",
+            main_uri, suite, comps, main_uri, suite, comps, sec_uri, suite, comps) < 0) content = NULL;
+    }
+    if (!content) {
+        fprintf(stderr, "错误: 内存不足。\n");
+        free(id); free(id_like); free(codename); free(ubuntu_codename); free(pretty);
+        return 1;
+    }
+
+    /* 写入 repo.list */
+    dpm_mkdir_p(SOURCE_DIR);
+    char *dest = dpm_path_join(SOURCE_DIR, "repo.list");
+    if (!dpm_write_file_atomic(dest, content, strlen(content))) {
+        fprintf(stderr, "错误: 无法写入 %s。\n", dest);
+        free(content); free(dest);
+        free(id); free(id_like); free(codename); free(ubuntu_codename); free(pretty);
+        return 1;
+    }
+    printf("已生成默认软件源: %s\n", dest);
+    printf("  发行版: %s  代号: %s\n", is_ubuntu ? "Ubuntu" : "Debian", suite);
+    free(content); free(dest);
+    free(id); free(id_like); free(codename); free(ubuntu_codename); free(pretty);
+    return 0;
+}

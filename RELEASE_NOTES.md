@@ -1,59 +1,50 @@
-# dpm v0.2.0 — C port + GTK GUI + Multi-architecture
+# dpm v0.2.1 — 软件商店级 GUI + 全发行版支持
 
-This release is a complete rewrite of dpm from C#/.NET 8 to **C11**, with a
-brand-new **GTK3 graphical interface** and **real multi-architecture** packages.
+## v0.2.1 亮点
 
-## Highlights
+### 全新 GUI（spark-store 风格）
+- **蓝色渐变 HeaderBar** + 圆角搜索框、白色卡片网格、彩色操作按钮、
+  状态胶囊徽标（已安装/可升级/未安装）。
+- **底部总进度条** + **「任务」页实时队列**：每个任务带独立进度条、
+  状态图标（进行中/完成/失败）与实时日志。
+- **功能全集**：安装 / 卸载 / 彻底清除 / 重装 / 下载 / 锁定 / 解锁 /
+  升级全部 / 修复依赖 / 更新索引 / 初始化源 / 测速换镜像 / 一致性检查 /
+  检查文件系统 / 清理缓存 — 15 个操作全部图形化。
+- 任务串行队列执行，命令输出实时解析 #dpm-progress 进度协议。
 
-### Full C11 port
-- Ported all 5,203 lines of the original C# implementation to modular C11.
-- Preserved the complete feature set: repository index updates with GPG
-  signature verification (gpgv) and SHA-256 checks, dependency resolution with
-  version constraints / Provides / alternatives and conflict audits, install /
-  reinstall / remove / purge / upgrade / fix / hold, both dpkg-managed and
-  dpm-managed backends, maintainer scripts, triggers, mirror benchmarking and
-  self-upgrade.
-- Zero .NET runtime dependency — smaller, faster startup.
+### 桌面集成
+- 安装后应用菜单出现 **「dpm 软件商店」** 启动器（dpm.desktop）。
+- 全新矢量图标（dpm.svg），支持图标缓存。
 
-### GTK3 GUI (`dpm gui`) — on ALL architectures
-- **Packages** tab: search, refresh indexes, install, remove, upgrade-all.
-- **Sources** tab: view repositories, benchmark and switch to the fastest mirror.
-- **Log** tab: live output of executed commands.
-- The GTK GUI is compiled into **every** architecture (amd64, arm64, armhf),
-  not just amd64.
+### 全 deb 系发行版支持
+- 新命令 **dpm init-sources**：读取 /etc/os-release 自动识别
+  Debian / Ubuntu / 及其衍生版，按发行版和版本代号生成正确软件源。
+- **自动探测可用镜像**：官方源连不通时自动选阿里云/清华/USTC/华为/腾讯等
+  可达镜像（国内网络直接可用）。
+- postinst 安装后自动执行：init-sources → change-all-mirrors
+  （测速切换最快镜像）。
+- 修复索引解析的段落分割 bug（strtok 吞空行导致全索引只解析出一条），
+  12 万+ 软件包正常搜索。
 
-### Real multi-architecture builds
-- Built from source with proper cross-compilers and isolated target sysroots;
-  each package is validated so its `Architecture` field matches the actual ELF.
-- All three architectures include the full GTK GUI, cross-compiled against
-  GTK3 libraries prepared in per-architecture sysroots.
+### CLI 进度输出
+- 下载/安装/移除输出机器可解析进度行 #dpm-progress，
+  驱动 GUI 进度条；人类可读输出不变。
 
-### Default repository source preconfigured
-- Restoring the behavior of early releases (v0.1.25–v0.1.30), the Tsinghua
-  Debian mirror is preconfigured at `/etc/dpm/sources.list.d/tuna.list`, so
-  `dpm update` / `dpm install` work out of the box after installation.
+## 下载
 
-## Downloads
+| 资产 | 架构 | GUI |
+|------|------|-----|
+| dpm_0.2.1_amd64.deb | amd64 | GTK3 + CLI |
+| dpm_0.2.1_arm64.deb | arm64 | GTK3 + CLI |
+| dpm_0.2.1_armhf.deb | armhf | GTK3 + CLI |
 
-| Asset | Architecture | GUI |
-|-------|--------------|-----|
-| `dpm_0.2.0_amd64.deb` | amd64 | GTK3 + CLI |
-| `dpm_0.2.0_arm64.deb` | arm64 | GTK3 + CLI |
-| `dpm_0.2.0_armhf.deb` | armhf | GTK3 + CLI |
+---
 
-## Build from source
+# v0.2.0 — C port + GTK GUI + Multi-architecture
 
-```sh
-make                       # CLI + GTK GUI
-make cli                   # CLI only
-ARCH=all ./build-deb.sh    # build all three .deb packages
-```
-
-Requires `libcurl`, `OpenSSL`, and (for the GUI) `GTK3`.
-
-## Verification
-
-- 29 core-algorithm unit tests pass (version comparison, dependency parsing,
-  wildcards, SHA-256, JSON).
-- GUI verified rendering under Xvfb.
-- All three packages verified: control architecture matches binary ELF.
+Rewrite of dpm from C#/.NET 8 to **C11** with GTK3 GUI and real
+multi-architecture builds. Full feature parity with the C# original
+(gpgv signature verification, dependency resolution, maintainer scripts,
+triggers, mirror benchmarking, self-upgrade) with zero .NET runtime
+dependency — 22 MB to 70 KB. GTK GUI compiled into every architecture
+(amd64, arm64, armhf).

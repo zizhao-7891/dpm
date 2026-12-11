@@ -58,6 +58,7 @@ build_one() {
     if [ "$ARCH" = "$NATIVE_ARCH" ]; then
         make clean >/dev/null 2>&1 || true
         make GUI="$WITH_GUI" >/dev/null
+        BIN="$ROOT/dpm"
     else
         # 真正的交叉编译：准备目标架构 sysroot（含 GTK3），用 cross-build.sh 编译
         SYSROOT="/opt/dpm-sysroot/$ARCH"
@@ -65,26 +66,30 @@ build_one() {
             echo "  首次构建 $ARCH，准备含 GTK3 的 sysroot ..."
             "$ROOT/prepare-sysroot.sh" "$ARCH"
         fi
-        "$ROOT/cross-build.sh" "$ARCH" "$ROOT/dpm"
+        "$ROOT/cross-build.sh" "$ARCH" "$ROOT/dpm.cross"
+        BIN="$ROOT/dpm.cross"
     fi
 
     # 校验产物架构，杜绝"用本机 gcc 编译却打目标架构标签"
     BIN_ARCH=$(dpkg-architecture -qDEB_HOST_ARCH 2>/dev/null || echo "$ARCH")
-    FILE_OUT=$(file -b dpm 2>/dev/null || true)
+    FILE_OUT=$(file -b "$BIN" 2>/dev/null || true)
     case "$ARCH" in
         arm64) case "$FILE_OUT" in *aarch64*|*ARM\ aarch64*) ;; *) echo "ERROR: 产物不是 arm64: $FILE_OUT" >&2; return 4 ;; esac ;;
         armhf) case "$FILE_OUT" in *ARM*|*arm*) ;; *) echo "ERROR: 产物不是 armhf: $FILE_OUT" >&2; return 4 ;; esac ;;
         amd64) case "$FILE_OUT" in *x86-64*|*x86_64*) ;; *) echo "ERROR: 产物不是 amd64: $FILE_OUT" >&2; return 4 ;; esac ;;
     esac
 
-    install -m 0755 dpm "$STAGE/usr/bin/dpm"
+    install -m 0755 "$BIN" "$STAGE/usr/bin/dpm"
     install -m 0644 README.md "$STAGE/usr/share/doc/dpm/README.md"
     install -m 0644 tuna.list "$STAGE/usr/share/doc/dpm/examples/tuna.list"
+    install -m 0644 repo.list "$STAGE/usr/share/doc/dpm/examples/repo.list"
     install -m 0644 no-purge.list "$STAGE/etc/dpm/no-purge.list"
-    # 全球镜像源列表：安装时释放到 /etc/dpm/sources.list.d/repo.list，
-    # 随后 postinst 运行 `dpm -y change-all-mirrors` 自动选最快源。
-    install -m 0644 repo.list "$STAGE/etc/dpm/sources.list.d/repo.list"
-    # 安装后自动选最快源的维护脚本
+    # 桌面启动器与图标（应用菜单里可见 "dpm 软件商店"）
+    install -d "$STAGE/usr/share/applications"
+    install -m 0644 dpm.desktop "$STAGE/usr/share/applications/dpm.desktop"
+    install -d "$STAGE/usr/share/icons/hicolor/scalable/apps"
+    install -m 0644 dpm.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/dpm.svg"
+    # 安装后按发行版生成软件源（init-sources）并自动选最快源的维护脚本
     install -m 0755 postinst "$STAGE/DEBIAN/postinst"
 
     python3 - "$ROOT/po/dpm.zh_CN.po" "$STAGE/usr/share/dpm/locale/zh_CN/LC_MESSAGES/dpm.mo" \
@@ -138,7 +143,7 @@ Depends: libc6, dpkg, gpgv, xz-utils, gzip, bzip2, libcurl4, libssl3${GUI_DEP}
 Description: lightweight Debian package manager (C port + GTK GUI)
  A C port of dpm for signed Debian repositories with an optional GTK3 GUI.
 EOF
-    printf '%s\n' '/etc/dpm/no-purge.list' '/etc/dpm/sources.list.d/repo.list' > "$STAGE/DEBIAN/conffiles"
+    printf '%s\n' '/etc/dpm/no-purge.list' > "$STAGE/DEBIAN/conffiles"
     dpkg-deb --root-owner-group --build "$STAGE" "$OUTPUT/dpm_${VERSION}_${ARCH}.deb"
     echo "OK: $OUTPUT/dpm_${VERSION}_${ARCH}.deb  ($FILE_OUT)"
     rm -rf "$STAGE"

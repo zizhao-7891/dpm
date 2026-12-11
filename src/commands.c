@@ -49,6 +49,10 @@ static int execute_install(Package *plan, size_t pc, const char *action, const I
     StrVec sysmanaged = get_system_managed_names();
     int rc = 0;
     for (size_t i = 0; i < pc; i++) {
+        /* 安装阶段进度（GUI 显示"正在进行"） */
+        int pct = (int)(i * 100 / (pc ? pc : 1));
+        fprintf(stderr, "#dpm-progress install %d [%zu/%zu] %s\n", pct, i + 1, pc, plan[i].name);
+        fflush(stderr);
         bool dpm_managed = false;
         const Package *p = &plan[i];
         /* 判断是否 dpkg 管理：已安装且系统管理，包索引里存在则通常由 dpkg 管理 */
@@ -350,6 +354,9 @@ int cmd_remove(char **names, int count, bool purge, bool no_autoremove, bool for
     StrVec sysmanaged = get_system_managed_names();
     int rc = 0;
     for (size_t i = 0; i < removal.count; i++) {
+        int pct = (int)(i * 100 / (removal.count ? removal.count : 1));
+        fprintf(stderr, "#dpm-progress remove %d [%zu/%zu] %s\n", pct, i + 1, removal.count, removal.items[i]);
+        fflush(stderr);
         const char *name = removal.items[i];
         InstalledPkg *ip = installed_get(&installed, name);
         bool dpkg_managed = ip && !ip->is_dpm;

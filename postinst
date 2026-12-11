@@ -1,5 +1,5 @@
 #!/bin/sh
-# dpm post-install: benchmark global mirrors and select the fastest source.
+# dpm post-install: initialise distro-matched sources, then pick the fastest mirror.
 set -e
 
 # Only act on fresh configure/upgrade, not on removal or abort.
@@ -10,13 +10,22 @@ fi
 # The dpm binary must exist.
 [ -x /usr/bin/dpm ] || exit 0
 
-# Non-interactive mirror benchmark with -y (auto-confirm the fastest mirror).
-# Run in the background so package installation is never blocked by network
-# timeouts; a failure here must not break the package installation.
+# 1. Generate the default source list for this distribution (Debian/Ubuntu/...)
+#    with an auto-detected reachable mirror. Fails soft (user may configure
+#    sources manually later).
+/usr/bin/dpm init-sources >/dev/null 2>&1 || true
+
+# 2. Non-interactive mirror benchmark with -y (auto-confirm the fastest mirror).
+#    Run in the background so package installation is never blocked by network
+#    timeouts; a failure here must not break the package installation.
 if command -v setsid >/dev/null 2>&1; then
     setsid /usr/bin/dpm -y change-all-mirrors >/dev/null 2>&1 < /dev/null &
 else
     ( /usr/bin/dpm -y change-all-mirrors >/dev/null 2>&1 < /dev/null & ) || true
 fi
+
+# 3. Refresh desktop/icon caches when the helpers exist (non-fatal).
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q /usr/share/icons/hicolor || true
 
 exit 0
