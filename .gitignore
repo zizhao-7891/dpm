@@ -5,3 +5,8 @@ obj/
 publish/
 dist/
 *.deb
+
+# C build artifacts
+/dpm
+*.o
+*.so

@@ -1,0 +1,22 @@
+#!/bin/sh
+# dpm post-install: benchmark global mirrors and select the fastest source.
+set -e
+
+# Only act on fresh configure/upgrade, not on removal or abort.
+if [ "$1" != "configure" ] && [ "$1" != "abort-upgrade" ]; then
+    exit 0
+fi
+
+# The dpm binary must exist.
+[ -x /usr/bin/dpm ] || exit 0
+
+# Non-interactive mirror benchmark with -y (auto-confirm the fastest mirror).
+# Run in the background so package installation is never blocked by network
+# timeouts; a failure here must not break the package installation.
+if command -v setsid >/dev/null 2>&1; then
+    setsid /usr/bin/dpm -y change-all-mirrors >/dev/null 2>&1 < /dev/null &
+else
+    ( /usr/bin/dpm -y change-all-mirrors >/dev/null 2>&1 < /dev/null & ) || true
+fi
+
+exit 0

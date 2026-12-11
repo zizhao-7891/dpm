@@ -1,5 +1,103 @@
 # dpm
 
+> **C port + GTK GUI (v0.2.0)**: This repository has been ported from the
+> original C#/.NET implementation to **C11**. It now ships an optional **GTK3
+> graphical interface** in addition to the full command-line interface.
+> See [C port & GUI](#c-port--gui) below. The detailed documentation that
+> follows describes the original behavior, which the C port preserves.
+
+## C port & GUI
+
+The C implementation lives in [`src/`](src/) and is built with GNU make:
+
+```sh
+make            # CLI + GTK GUI (default)
+make cli        # CLI only (no GTK dependency)
+sudo make install
+```
+
+Build dependencies: `gcc`, `make`, `libcurl4-openssl-dev`, `libssl-dev`,
+`libgtk-3-dev` (for the GUI). Runtime dependencies: `libcurl`, `libcrypto`,
+`dpkg`, `gpgv`, plus optional GTK3.
+
+Launch the graphical interface (requires X11/Wayland and root):
+
+```sh
+sudo dpm gui
+```
+
+The GUI provides three tabs:
+- **软件包 (Packages)** — search, refresh indexes, install, remove and upgrade
+  packages; shows name, version, install status and description.
+- **软件源 (Sources)** — view configured repositories and benchmark/switch to
+  the fastest mirror.
+- **操作日志 (Log)** — live output of the commands run from the GUI.
+
+### Default source & automatic mirror selection
+
+The `.deb` package ships a global mirror source list at
+`/etc/dpm/sources.list.d/repo.list` (starting from the Debian CDN). On install,
+the `postinst` maintainer script runs `dpm -y change-all-mirrors` in the
+background: it benchmarks all built-in global mirrors (Tsinghua, USTC, Aliyun,
+Huawei, BFSU, SJTU, NJU, ZJU, Tencent, NetEase, Debian CDN, Kernel.org) and
+rewrites `repo.list` to the fastest reachable mirror for the machine. This
+restores the out-of-the-box behavior of early releases (v0.1.25–v0.1.30), where
+a default source was preconfigured.
+
+Module layout:
+
+| File | Role |
+|------|------|
+| `src/dpm.h` | shared types and constants |
+| `src/util.c` | strings, files, SHA256, subprocesses, mini-JSON, i18n (MO) |
+| `src/http.c` | HTTP download via libcurl |
+| `src/deps.c` | Debian version comparison & dependency parsing |
+| `src/solver.c` | dependency resolver & ordering |
+| `src/packages.c` | package index loading, search, download |
+| `src/dpkg.c` | dpkg-query integration & dpm state (JSON) |
+| `src/repo.c` | index update, GPG verify, mirror benchmark |
+| `src/deb.c` | ar/tar extraction, maintainer scripts, triggers |
+| `src/commands.c` | command orchestration |
+| `src/state.c` | status file helpers |
+| `src/gui.c` | GTK3 graphical interface |
+| `src/main.c` | CLI entry point |
+
+Run the algorithm unit tests with:
+
+```sh
+gcc -std=gnu11 -I/usr/include/x86_64-linux-gnu -o /tmp/test_dpm \
+    src/test_dpm.c src/util.c src/deps.c -lcurl -lcrypto -lm && /tmp/test_dpm
+```
+
+### Multi-architecture builds
+
+`build-deb.sh` performs **real cross-compilation** — it never stamps a foreign
+architecture label onto a native binary. It validates that the produced ELF
+matches the declared `Architecture` before creating the package.
+
+```sh
+ARCH=amd64 VERSION=0.2.0 ./build-deb.sh   # native build (with GTK GUI)
+ARCH=arm64 VERSION=0.2.0 ./build-deb.sh   # aarch64 cross-build
+ARCH=armhf VERSION=0.2.0 ./build-deb.sh   # armhf cross-build
+ARCH=all   VERSION=0.2.0 ./build-deb.sh   # build all three at once
+```
+
+Cross-compilation prerequisites:
+
+```sh
+sudo apt install gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf dpkg-deb
+./prepare-sysroot.sh arm64 armhf   # one-time: fetch target-arch libs into /opt/dpm-sysroot
+```
+
+`prepare-sysroot.sh` downloads the target architecture's libcurl/OpenSSL/zlib
+(and their dependencies) from the Ubuntu ports mirror into an isolated sysroot,
+so the host system is never modified. Cross-built packages are CLI-only; GTK GUI
+builds are produced natively (the GUI is intended for desktop use). All three
+`dpm_<version>_<arch>.deb` assets are published on each GitHub release so
+`dpm upgrade-dpm` can pick the right one.
+
+---
+
 `dpm` is a C# package manager for Debian `.deb` repositories. It downloads
 repository indexes and package archives itself using .NET HTTP APIs. Packages
 already registered as installed by the system package manager are installed or

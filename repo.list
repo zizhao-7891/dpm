@@ -1,0 +1,10 @@
+# dpm default repository sources (global, auto-selected on install)
+# On installation, `dpm -y change-all-mirrors` benchmarks all built-in global
+# mirrors (Tsinghua, USTC, Aliyun, Huawei, BFSU, SJTU, NJU, ZJU, Tencent,
+# NetEase, Debian CDN, Kernel.org) and rewrites the URIs below to the fastest
+# reachable mirror for this machine.
+#
+# Line format: deb URI SUITE COMPONENT...
+deb https://deb.debian.org/debian/ trixie main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian/ trixie-updates main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian-security/ trixie-security main contrib non-free non-free-firmware
