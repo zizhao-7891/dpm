@@ -89,6 +89,10 @@ build_one() {
     install -m 0644 dpm.desktop "$STAGE/usr/share/applications/dpm.desktop"
     install -d "$STAGE/usr/share/icons/hicolor/scalable/apps"
     install -m 0644 dpm.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/dpm.svg"
+    # PolicyKit action：pkexec 提权弹窗显示 dpm 图标与说明（auth_admin_keep 缓存 5 分钟）
+    install -d "$STAGE/usr/share/polkit-1/actions"
+    install -m 0644 com.github.zizhao-7891.dpm.policy \
+        "$STAGE/usr/share/polkit-1/actions/com.github.zizhao-7891.dpm.policy"
     # 安装后按发行版生成软件源（init-sources）并自动选最快源的维护脚本
     install -m 0755 postinst "$STAGE/DEBIAN/postinst"
 
@@ -141,6 +145,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: dpm maintainers
 Depends: libc6, dpkg, gpgv, xz-utils, gzip, bzip2, libcurl4, libssl3${GUI_DEP}
+Recommends: policykit-1 | pkexec
 Description: lightweight Debian package manager (C port + GTK GUI)
  A C port of dpm for signed Debian repositories with an optional GTK3 GUI.
 EOF

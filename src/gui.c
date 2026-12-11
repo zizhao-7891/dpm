@@ -144,6 +144,18 @@ static void append_log(const char *text) {
     gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(g_app.log_view), mark, 0.0, TRUE, 0.0, 1.0);
 }
 
+/* 工作线程 → 主线程写日志（GTK 不允许跨线程操作 TextBuffer） */
+static gboolean append_log_idle(gpointer data) {
+    char *text = data;
+    append_log(text);
+    g_free(text);
+    return G_SOURCE_REMOVE;
+}
+static void append_log_async(const char *text) {
+    if (!text) return;
+    g_idle_add(append_log_idle, g_strdup(text));
+}
+
 static void status_msg(const char *msg) {
     gtk_statusbar_pop(GTK_STATUSBAR(g_app.statusbar), g_app.status_ctx);
     gtk_statusbar_push(GTK_STATUSBAR(g_app.statusbar), g_app.status_ctx, msg);
@@ -230,9 +242,9 @@ static void feed_output_line(GuiTask *t, const char *line) {
             return;
         }
     }
-    /* 普通输出 → 日志 */
-    append_log(line);
-    append_log("\n");
+    /* 普通输出 → 日志（工作线程，必须经 g_idle_add 回主线程） */
+    append_log_async(line);
+    append_log_async("\n");
 }
 
 /* 工作线程：执行一个任务 */
@@ -335,14 +347,15 @@ static void task_enqueue(const char *desc, char **argv, int argc) {
     g_mutex_unlock(&g_app.task_lock);
 }
 
-/* 便捷封装：以 -y 前缀执行 dpm 子命令 */
+/* 便捷封装：以 -y 前缀执行 dpm 子命令；--progress 走 argv（pkexec 会清洗环境变量） */
 static void run_cmd(const char *desc, const char *const *args, int argc) {
-    char **argv = g_new0(char *, argc + 3);
+    char **argv = g_new0(char *, argc + 4);
     argv[0] = g_strdup("/proc/self/exe");
     argv[1] = g_strdup("-y");
-    for (int i = 0; i < argc; i++) argv[2 + i] = g_strdup(args[i]);
-    task_enqueue(desc, argv, argc + 2);
-    for (int i = 0; i < argc + 2; i++) g_free(argv[i]);
+    argv[2] = g_strdup("--progress");
+    for (int i = 0; i < argc; i++) argv[3 + i] = g_strdup(args[i]);
+    task_enqueue(desc, argv, argc + 3);
+    for (int i = 0; i < argc + 3; i++) g_free(argv[i]);
     g_free(argv);
 }
 

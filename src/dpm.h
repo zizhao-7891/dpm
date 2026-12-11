@@ -229,6 +229,7 @@ typedef enum { CONFIRM_PROMPT, CONFIRM_YES, CONFIRM_NO } ConfirmMode;
 typedef struct {
     ConfirmMode confirm;
     bool verbose;
+    bool progress;          /* --progress：输出 #dpm-progress 协议行（pkexec 会清环境变量，CLI 开关更可靠） */
     bool fix_broken;
     bool no_autoremove;
     bool force;
@@ -253,6 +254,9 @@ void verbose_log(const char *fmt, ...);
    普通 CLI 终端下不输出，避免刷屏 */
 bool dpm_progress_enabled(void);
 bool confirm_action(const char *prompt);
+/* 判断子命令是否需要 root：只读命令（search/check 等）允许普通用户直接运行，
+   其余命令由 CLI/GUI 通过 pkexec 自动提权 */
+bool dpm_cmd_needs_root(const char *const *args, int argc);
 
 /* --- 依赖解析 (deps.c) --- */
 int compare_versions(const char *a, const char *b);       /* >0 a新, <0 b新 */

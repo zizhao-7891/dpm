@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+        "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>dpm</vendor>
+  <vendor_url>https://github.com/zizhao-7891/dpm</vendor_url>
+  <icon_name>dpm</icon_name>
+
+  <!-- pkexec /usr/bin/dpm ... 匹配到此 action，授权弹窗显示 dpm 图标与说明 -->
+  <action id="com.github.zizhao-7891.dpm.run">
+    <description>运行 dpm 软件包管理操作</description>
+    <description xml:lang="zh_CN">运行 dpm 软件包管理操作</description>
+    <message>身份验证以管理软件包（安装、卸载、更新索引等）</message>
+    <message xml:lang="zh_CN">身份验证以管理软件包（安装、卸载、更新索引等）</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <!-- 活动会话缓存授权约 5 分钟：GUI 连续操作不用反复输密码 -->
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/dpm</annotate>
+    <!-- 允许直接 pkexec dpm gui 启动图形界面（保留 DISPLAY/XAUTHORITY） -->
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>

@@ -847,6 +847,7 @@ const char *T(const char *msg) {
 
 /* ============================ 日志/确认 ============================ */
 bool dpm_progress_enabled(void) {
+    if (g_ctx.progress) return true;
     const char *v = getenv("DPM_PROGRESS");
     return v && *v && strcmp(v, "0") != 0;
 }
@@ -859,6 +860,23 @@ void verbose_log(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
     va_end(ap);
+}
+
+/* 只读命令允许普通用户运行；其余命令需要 root（由调用方经 pkexec 提权） */
+bool dpm_cmd_needs_root(const char *const *args, int argc) {
+    if (argc < 1 || !args || !args[0]) return true;
+    const char *cmd = args[0];
+    /* 只读：查询/检查类 */
+    if (!strcmp(cmd, "search") || !strcmp(cmd, "check") ||
+        !strcmp(cmd, "check-sources") || !strcmp(cmd, "check-filesystem") ||
+        !strcmp(cmd, "--help") || !strcmp(cmd, "-h"))
+        return false;
+    /* source list 只读；source add/remove 需要 root */
+    if (!strcmp(cmd, "source")) {
+        if (argc >= 2 && (!strcmp(args[1], "list") || !strcmp(args[1], "ls"))) return false;
+        return true;
+    }
+    return true;
 }
 
 bool confirm_action(const char *prompt) {

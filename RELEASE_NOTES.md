@@ -1,3 +1,27 @@
+# dpm v0.2.6 — pkexec 默认提权 + PolicyKit action
+
+## v0.2.6 亮点
+
+### 默认 pkexec 提权（不再要求 sudo dpm）
+- 特权命令（update/install/remove 等）由普通用户运行时**自动经 pkexec 提权**，
+  弹出标准 PolicyKit 授权框；只读命令（search/check 等）无需任何授权直接可用。
+- 新增 **PolicyKit action**（`com.github.zizhao-7891.dpm.policy`）：授权弹窗显示
+  "运行 dpm 软件包管理操作" 与 dpm 图标；`auth_admin_keep` 让一次验证缓存约
+  5 分钟，GUI 连续装包不用反复输密码。
+- `--_pkexec` 重入标记防提权死循环；找不到 pkexec 时回退提示用 sudo。
+
+### 只读命令免 root
+- `search` / `check` / `check-sources` / `check-filesystem` / `source list` / `--help`
+  普通用户直接可用（跳过 /run/lock 写锁与缓存目录创建）。
+
+### GUI：按需提权 + 修复跨线程崩溃
+- 桌面启动器直接 `dpm gui`（普通用户），每个任务自动走 pkexec 提权。
+- 修复 `append_log` 跨线程崩溃：任务工作线程直接写 GtkTextBuffer 导致
+  "Invalid text buffer iterator" → signal 11，现统一经 g_idle_add 回主线程。
+- `--progress` 旗标：进度协议行改经 argv 传递（pkexec 会清洗环境变量）。
+
+---
+
 # dpm v0.2.5 — CLI 输出不再刷进度协议行
 
 ## v0.2.5 亮点

@@ -8,6 +8,8 @@
 #include <unistd.h>
 #include <sys/file.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
 
 void print_usage(void) {
     printf("dpm - Debian package manager (C port)\n"
@@ -49,6 +51,7 @@ int dpm_cli_main(int argc, char **argv) {
     translations_init();
 
     bool assume_yes = false, assume_no = false, fix_broken = false, no_autoremove = false, force = false;
+    bool already_elevated = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-y") || !strcmp(argv[i], "--yes")) assume_yes = true;
         else if (!strcmp(argv[i], "-n") || !strcmp(argv[i], "--no")) assume_no = true;
@@ -56,6 +59,8 @@ int dpm_cli_main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-autoremove")) no_autoremove = true;
         else if (!strcmp(argv[i], "--force")) force = true;
         else if (!strcmp(argv[i], "--verbose") || !strcmp(argv[i], "--all-log")) g_ctx.verbose = true;
+        else if (!strcmp(argv[i], "--progress")) g_ctx.progress = true;
+        else if (!strcmp(argv[i], "--_pkexec")) already_elevated = true;  /* 提权重入标记 */
     }
     if (assume_yes && assume_no) { fprintf(stderr, "Error: -y and -n cannot be used together.\n"); return 2; }
     g_ctx.confirm = assume_yes ? CONFIRM_YES : assume_no ? CONFIRM_NO : CONFIRM_PROMPT;
@@ -70,7 +75,8 @@ int dpm_cli_main(int argc, char **argv) {
         if (!strcmp(argv[i], "-y") || !strcmp(argv[i], "--yes") || !strcmp(argv[i], "-n") ||
             !strcmp(argv[i], "--no") || !strcmp(argv[i], "-f") || !strcmp(argv[i], "-fix") ||
             !strcmp(argv[i], "--fix-broken") || !strcmp(argv[i], "--no-autoremove") ||
-            !strcmp(argv[i], "--force") || !strcmp(argv[i], "--verbose") || !strcmp(argv[i], "--all-log"))
+            !strcmp(argv[i], "--force") || !strcmp(argv[i], "--verbose") || !strcmp(argv[i], "--all-log") ||
+            !strcmp(argv[i], "--progress") || !strcmp(argv[i], "--_pkexec"))
             continue;
         args[ac++] = argv[i];
     }
@@ -80,10 +86,28 @@ int dpm_cli_main(int argc, char **argv) {
         free(args); return 2;
     }
 
-    /* root 权限检查（gui 与只读命令也需要 root 访问系统目录） */
-    if (geteuid() != 0) {
-        fprintf(stderr, "错误: dpm 必须以 root 身份运行，不会尝试提权。\n");
-        free(args); return 1;
+    /* root 权限：特权命令默认经 pkexec 提权（PolicyKit action: com.github.zizhao-7891.dpm.run），
+       只读命令（search/check 等）与 gui（内部按任务提权）允许普通用户直接运行 */
+    if (ac > 0 && geteuid() != 0 && strcmp(args[0], "gui") && dpm_cmd_needs_root((const char *const *)args, ac)) {
+        /* 已带提权重入标记却仍非 root → 提权失败，直接报错防死循环 */
+        if (already_elevated) {
+            fprintf(stderr, "错误: 提权失败，dpm 特权命令需要 root 权限。\n");
+            free(args); return 1;
+        }
+        char self[PATH_MAX + 1] = {0};
+        ssize_t n = readlink("/proc/self/exe", self, PATH_MAX);
+        if (n <= 0) snprintf(self, sizeof(self), "/usr/bin/dpm");
+        /* pkexec 只接受绝对路径；--_pkexec 标记防止提权后再次套娃 */
+        char **pargv = calloc((size_t)argc + 3, sizeof(char *));
+        int pi = 0;
+        pargv[pi++] = "pkexec";
+        pargv[pi++] = self;
+        pargv[pi++] = "--_pkexec";
+        for (int i = 1; i < argc; i++) pargv[pi++] = argv[i];
+        fprintf(stderr, "dpm: 需要管理员权限，正在通过 pkexec 提权…\n");
+        execvp("pkexec", pargv);
+        fprintf(stderr, "错误: 找不到 pkexec（请安装 policykit-1），或使用 sudo 运行。\n");
+        free(pargv); free(args); return 1;
     }
     if (ac == 0 || !strcmp(args[0], "--help") || !strcmp(args[0], "-h")) {
         print_usage();
@@ -114,15 +138,19 @@ int dpm_cli_main(int argc, char **argv) {
 #endif
     }
 
-    /* 获取排他锁 */
-    int lockfd = open(LOCK_FILE, O_RDWR | O_CREAT, 0666);
-    if (lockfd < 0) { perror("无法打开锁文件"); free(args); return 1; }
-    if (flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
-        fprintf(stderr, "错误: 另一个 dpm 进程正在运行，请等待其结束后重试。\n");
-        close(lockfd); free(args); return 1;
+    /* 获取排他锁（只读命令跳过：无需写锁，且 /run/lock 非 root 不可写） */
+    int lockfd = -1;
+    bool readonly = !dpm_cmd_needs_root((const char *const *)args, ac);
+    if (!readonly) {
+        lockfd = open(LOCK_FILE, O_RDWR | O_CREAT, 0666);
+        if (lockfd < 0) { perror("无法打开锁文件"); free(args); return 1; }
+        if (flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
+            fprintf(stderr, "错误: 另一个 dpm 进程正在运行，请等待其结束后重试。\n");
+            close(lockfd); free(args); return 1;
+        }
+        dpm_mkdir_p(INDEX_DIR);
+        dpm_mkdir_p(PACKAGE_DIR);
     }
-    dpm_mkdir_p(INDEX_DIR);
-    dpm_mkdir_p(PACKAGE_DIR);
 
     int result = 0;
     const char *cmd = args[0];
@@ -187,8 +215,7 @@ int dpm_cli_main(int argc, char **argv) {
     if (g_ctx.pkg_cache) free_packages(g_ctx.pkg_cache, g_ctx.pkg_cache_count);
     sv_free(&g_ctx.keyrings);
     free(g_ctx.architecture);
-    flock(lockfd, LOCK_UN);
-    close(lockfd);
+    if (lockfd >= 0) { flock(lockfd, LOCK_UN); close(lockfd); }
     return result;
 }
 
