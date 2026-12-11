@@ -1,3 +1,17 @@
+# dpm v0.2.2 — 跟随 Breeze / 系统主题
+
+## v0.2.2 亮点
+
+### 主题跟随系统（Breeze）
+- `dpm gui` 现在默认**跟随系统主题**：检测到 KDE Plasma 或 Breeze GTK 主题时，
+  界面不再覆盖自制皮肤，完整呈现 Breeze 外观。
+- **最小化 / 最大化 / 关闭按钮**改为由窗口管理器绘制（不再使用 CSD 自绘标题栏），
+  在 KDE 下即为标准 Breeze 窗口装饰。
+- 商店皮肤（蓝色渐变 HeaderBar）保留：`dpm gui --theme=store` 或
+  `DPM_GUI_THEME=store` 可随时切回；`--theme=system` 强制系统主题。
+
+---
+
 # dpm v0.2.1 — 软件商店级 GUI + 全发行版支持
 
 ## v0.2.1 亮点

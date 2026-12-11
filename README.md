@@ -44,6 +44,16 @@ rewrites `repo.list` to the fastest reachable mirror for the machine. This
 restores the out-of-the-box behavior of early releases (v0.1.25–v0.1.30), where
 a default source was preconfigured.
 
+### 主题（Breeze / 系统主题）
+
+`dpm gui` 默认**跟随系统主题**：在 KDE Plasma（或当前 GTK 主题为 Breeze）下，
+界面自动采用 Breeze 外观，最小化/最大化/关闭按钮由窗口管理器（KWin）以
+Breeze 风格绘制。其他桌面环境默认使用商店皮肤（蓝色渐变 HeaderBar）。
+
+- `dpm gui --theme=system` — 强制跟随系统主题（Breeze 等）
+- `dpm gui --theme=store` — 强制商店皮肤
+- 或设置环境变量 `DPM_GUI_THEME=system|store`
+
 Module layout:
 
 | File | Role |

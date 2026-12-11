@@ -92,6 +92,39 @@ static const char *DPM_CSS =
 "textview { font-family: monospace; font-size: 12px; background: #1e242c; color: #d5dbe3; border-radius: 8px; padding: 8px; }"
 ".statusbar { background: #ffffff; border-top: 1px solid #e0e4ea; }";
 
+/* 系统主题模式（Breeze 等）：只做布局微调，配色完全交给系统主题 */
+static const char *DPM_CSS_MIN =
+".card { padding: 10px; margin: 4px; }"
+".pkg-name { font-weight: bold; }"
+".pkg-ver { font-size: 11px; opacity: 0.65; }"
+".pkg-desc { font-size: 12px; opacity: 0.8; }"
+".badge { padding: 2px 8px; font-weight: 600; }"
+".task-row { padding: 6px 8px; margin: 2px 0; }"
+"textview { font-family: monospace; }";
+
+/* 主题模式判定：--theme=store|system 或 DPM_GUI_THEME 覆盖；
+ * 自动规则：KDE Plasma 或当前 GTK 主题名含 breeze → 跟随系统（Breeze），否则商店皮肤 */
+static gboolean use_store_skin(int argc, char **argv) {
+    const char *env = getenv("DPM_GUI_THEME");
+    if (env && !g_ascii_strcasecmp(env, "store")) return TRUE;
+    if (env && !g_ascii_strcasecmp(env, "system")) return FALSE;
+    for (int i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "--theme=store") || !strcmp(argv[i], "--store-skin")) return TRUE;
+        if (!strcmp(argv[i], "--theme=system") || !strcmp(argv[i], "--system-theme")) return FALSE;
+    }
+    const char *xdg = getenv("XDG_CURRENT_DESKTOP");
+    if (getenv("KDE_FULL_SESSION") || (xdg && strcasestr(xdg, "KDE")))
+        return FALSE;
+    GtkSettings *gs = gtk_settings_get_default();
+    if (gs) {
+        gchar *name = NULL;
+        g_object_get(gs, "gtk-theme-name", &name, NULL);
+        if (name && strcasestr(name, "breeze")) { g_free(name); return FALSE; }
+        g_free(name);
+    }
+    return TRUE;
+}
+
 /* ============ 日志 ============ */
 static void append_log(const char *text) {
     if (!g_app.log_buffer) return;
@@ -711,31 +744,47 @@ int dpm_gui_main(int argc, char **argv) {
     g_mutex_init(&g_app.task_lock);
     g_app.tasks = g_ptr_array_new();
 
-    /* CSS 主题 */
+    /* CSS 主题：商店皮肤完整覆盖；系统模式（Breeze 等）只做布局微调 */
+    gboolean store_skin = use_store_skin(argc, argv);
     GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, DPM_CSS, -1, NULL);
+    gtk_css_provider_load_from_data(css, store_skin ? DPM_CSS : DPM_CSS_MIN, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
         GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    /* HeaderBar */
+    /* 窗口：系统模式不用 CSD 标题栏，让窗口管理器（如 KWin）画 Breeze 最小化/最大化/关闭 */
     g_app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(g_app.window), "dpm 软件商店");
     gtk_window_set_default_size(GTK_WINDOW(g_app.window), 1000, 700);
     g_signal_connect(g_app.window, "destroy", G_CALLBACK(on_destroy), NULL);
 
-    GtkWidget *header = gtk_header_bar_new();
-    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
-    gtk_header_bar_set_title(GTK_HEADER_BAR(header), "dpm 软件商店");
-    gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), "Debian / Ubuntu 软件包管理");
     g_app.search_entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_app.search_entry), "搜索软件包…");
     g_signal_connect(g_app.search_entry, "activate", G_CALLBACK(on_search_activate), NULL);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
     GtkWidget *search_btn = gtk_button_new_with_label("搜索");
     gtk_style_context_add_class(gtk_widget_get_style_context(search_btn), "suggested-action");
     g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
-    gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
+
+    GtkWidget *top_area = NULL;
+    if (store_skin) {
+        /* 商店皮肤：CSD HeaderBar（蓝色渐变） */
+        GtkWidget *header = gtk_header_bar_new();
+        gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+        gtk_header_bar_set_title(GTK_HEADER_BAR(header), "dpm 软件商店");
+        gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), "Debian / Ubuntu 软件包管理");
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
+        gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
+    } else {
+        /* 系统主题（Breeze）：普通标题栏交给窗口管理器，搜索框放正文顶部 */
+        GtkWidget *search_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_margin_start(search_bar, 10);
+        gtk_widget_set_margin_end(search_bar, 10);
+        gtk_widget_set_margin_top(search_bar, 8);
+        gtk_widget_set_margin_bottom(search_bar, 4);
+        gtk_box_pack_start(GTK_BOX(search_bar), g_app.search_entry, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(search_bar), search_btn, FALSE, FALSE, 0);
+        top_area = search_bar;
+    }
 
     /* 主体 */
     GtkWidget *notebook = gtk_notebook_new();
@@ -744,6 +793,7 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_tasks_tab(), gtk_label_new("  任务  "));
 
     GtkWidget *mainbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    if (top_area) gtk_box_pack_start(GTK_BOX(mainbox), top_area, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(mainbox), notebook, TRUE, TRUE, 0);
 
     /* 总进度条 */
