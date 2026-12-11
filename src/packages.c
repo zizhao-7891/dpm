@@ -304,8 +304,10 @@ StrVec download_packages(Package *pkgs, size_t count) {
     for (size_t i = 0; i < count; i++) {
         /* 批次进度：GUI 用它显示总进度（单文件百分比由 http 层输出） */
         int pct = (int)(i * 100 / (count ? count : 1));
-        fprintf(stderr, "#dpm-progress download %d [%zu/%zu] %s\n", pct, i + 1, count, pkgs[i].name);
-        fflush(stderr);
+        if (dpm_progress_enabled()) {
+            fprintf(stderr, "#dpm-progress download %d [%zu/%zu] %s\n", pct, i + 1, count, pkgs[i].name);
+            fflush(stderr);
+        }
         char *path = download_one(&pkgs[i]);
         if (!path) {
             fprintf(stderr, "错误: 无法下载软件包 %s\n", pkgs[i].name);
@@ -316,8 +318,10 @@ StrVec download_packages(Package *pkgs, size_t count) {
         sv_push_owned(&result, path);
         printf("已下载: %s\n", path);
     }
-    fprintf(stderr, "#dpm-progress download 100 [%zu/%zu] 完成\n", count, count);
-    fflush(stderr);
+    if (dpm_progress_enabled()) {
+        fprintf(stderr, "#dpm-progress download 100 [%zu/%zu] 完成\n", count, count);
+        fflush(stderr);
+    }
     return result;
 }
 

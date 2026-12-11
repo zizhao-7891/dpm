@@ -1,3 +1,18 @@
+# dpm v0.2.5 — CLI 输出不再刷进度协议行
+
+## v0.2.5 亮点
+
+### 修复：`dpm update` 等命令刷屏
+- `#dpm-progress` 机器可读进度协议行（供 GUI 进度条解析）此前**无条件输出到
+  stderr**，导致纯 CLI 使用时 `dpm update` 刷出大量 `#dpm-progress download …`
+  杂讯——看起来像开了 --verbose，其实不是。
+- 现在协议行**仅在 `DPM_PROGRESS=1` 时输出**（GUI 启动子命令时自动设置）；
+  普通终端下 `dpm update` 只显示人类可读的进度条与结果摘要。
+- 顺带修复下载进度节流：总大小未知（dltotal=0）时节流条件失效导致的逐包刷屏。
+- GUI 模式下索引更新也输出 `#dpm-progress update` 行，任务进度条实时推进。
+
+---
+
 # dpm v0.2.4 — Firefox 式自绘标题栏
 
 ## v0.2.4 亮点

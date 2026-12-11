@@ -30,8 +30,9 @@ static int xferinfo_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
                        curl_off_t ultotal, curl_off_t ulnow) {
     ProgCtx *pc = (ProgCtx *)clientp;
     (void)ultotal; (void)ulnow;
+    if (!dpm_progress_enabled()) return 0;  /* 普通 CLI 不输出进度协议行 */
     double now = prog_now();
-    if (dlnow < dltotal && now - pc->last_out < 0.15) return 0;
+    if (now - pc->last_out < 0.15) return 0;  /* 无条件节流（dltotal=0 时旧条件失效会刷屏） */
     pc->last_out = now;
     int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : -1;
     fprintf(stderr, "#dpm-progress download %d %s\n", pct, pc->label);

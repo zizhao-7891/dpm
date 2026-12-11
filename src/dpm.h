@@ -249,6 +249,9 @@ void translations_init(void);
 
 /* --- 日志/输出 --- */
 void verbose_log(const char *fmt, ...);
+/* #dpm-progress 机器可读进度协议：仅在 DPM_PROGRESS=1（GUI 子进程）时输出，
+   普通 CLI 终端下不输出，避免刷屏 */
+bool dpm_progress_enabled(void);
 bool confirm_action(const char *prompt);
 
 /* --- 依赖解析 (deps.c) --- */

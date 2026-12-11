@@ -259,6 +259,7 @@ static gpointer task_worker(gpointer data) {
         dup2(pipefd[1], STDOUT_FILENO);
         dup2(pipefd[1], STDERR_FILENO);
         close(pipefd[1]);
+        setenv("DPM_PROGRESS", "1", 1);  /* 启用 #dpm-progress 进度协议行 */
         execv(t->argv[0], t->argv);
         _exit(127);
     }

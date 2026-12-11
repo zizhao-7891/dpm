@@ -846,6 +846,11 @@ const char *T(const char *msg) {
 }
 
 /* ============================ 日志/确认 ============================ */
+bool dpm_progress_enabled(void) {
+    const char *v = getenv("DPM_PROGRESS");
+    return v && *v && strcmp(v, "0") != 0;
+}
+
 void verbose_log(const char *fmt, ...) {
     if (!g_ctx.verbose) return;
     va_list ap;

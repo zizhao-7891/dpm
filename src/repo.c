@@ -323,6 +323,12 @@ static int update_one_index(const RepositorySource *src, const char *component,
 
 static void render_index_progress(int done, int total) {
     int pct = total ? done * 100 / total : 100;
+    if (dpm_progress_enabled()) {
+        /* GUI 模式：输出机器可读进度行，供任务进度条解析 */
+        fprintf(stderr, "#dpm-progress update %d [%d/%d] 更新索引\n", pct, done, total);
+        fflush(stderr);
+        return;
+    }
     int filled = pct * 20 / 100;
     char bar[21];
     for (int i = 0; i < 20; i++) bar[i] = i < filled ? '#' : '-';
