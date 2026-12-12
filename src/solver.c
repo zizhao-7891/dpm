@@ -10,49 +10,90 @@
 #include <string.h>
 
 /* ============ 可用包索引（名字 / provides -> 包列表）============ */
-/* 用数组 of {name, Package* 动态数组} */
+/* 哈希表 + 开放寻址槽位：避免线性扫描在 12 万包规模退化为 O(n²)。
+   旧实现每次 bucket_get/push 都线性扫描所有桶，实测 dpm_streq 被调 40 亿次。 */
 typedef struct { char *name; Package **items; size_t count, cap; } NameBucket;
-typedef struct { NameBucket *buckets; size_t count, cap; } NameIndex;
+typedef struct {
+    NameBucket *buckets; size_t count, cap;   /* bucket 数组 */
+    size_t *slots; size_t slot_cap;           /* 开放寻址：存 bucket 下标+1，0=空 */
+} NameIndex;
 
-static Package **bucket_get(NameIndex *idx, const char *name, bool create, size_t *out_count) {
-    for (size_t i = 0; i < idx->count; i++) {
-        if (dpm_streq(idx->buckets[i].name, name)) { *out_count = idx->buckets[i].count; return idx->buckets[i].items; }
+static size_t name_hash(const char *s) {
+    size_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) { h ^= *p; h *= 1099511628211ULL; }
+    return h;
+}
+
+/* name 对应的 bucket 下标；不存在返回 SIZE_MAX */
+static size_t bucket_slot(const NameIndex *idx, const char *name) {
+    if (!idx->slot_cap) return SIZE_MAX;
+    size_t mask = idx->slot_cap - 1;
+    size_t pos = name_hash(name) & mask;
+    for (size_t probe = 0; probe < idx->slot_cap; probe++) {
+        size_t sv = idx->slots[(pos + probe) & mask];
+        if (sv == 0) return SIZE_MAX;
+        if (dpm_streq(idx->buckets[sv - 1].name, name)) return sv - 1;
     }
-    if (!create) { *out_count = 0; return NULL; }
-    (void)idx;
+    return SIZE_MAX;
+}
+
+static size_t bucket_get_index(NameIndex *idx, const char *name, bool create) {
+    size_t found = bucket_slot(idx, name);
+    if (found != SIZE_MAX || !create) return found;
+    /* 扩容槽位表（2 的幂，负载因子 < 0.7）并重哈希 */
+    if (idx->slot_cap == 0 || (idx->count + 1) * 10 >= idx->slot_cap * 7) {
+        size_t newcap = idx->slot_cap ? idx->slot_cap * 2 : 2048;
+        size_t *old = idx->slots;
+        idx->slots = calloc(newcap, sizeof(size_t));
+        idx->slot_cap = newcap;
+        for (size_t i = 0; i < idx->count; i++) {
+            size_t mask = newcap - 1;
+            size_t pos = name_hash(idx->buckets[i].name) & mask;
+            while (idx->slots[pos]) pos = (pos + 1) & mask;
+            idx->slots[pos] = i + 1;
+        }
+        free(old);
+    }
     if (idx->count == idx->cap) {
-        idx->cap = idx->cap ? idx->cap * 2 : 32;
+        idx->cap = idx->cap ? idx->cap * 2 : 1024;
         idx->buckets = realloc(idx->buckets, idx->cap * sizeof(NameBucket));
     }
-    NameBucket *b = &idx->buckets[idx->count++];
+    size_t bi = idx->count++;
+    NameBucket *b = &idx->buckets[bi];
     b->name = dpm_strdup(name); b->items = NULL; b->count = b->cap = 0;
-    *out_count = 0;
-    return NULL;
+    size_t mask = idx->slot_cap - 1;
+    size_t pos = name_hash(name) & mask;
+    while (idx->slots[pos]) pos = (pos + 1) & mask;
+    idx->slots[pos] = bi + 1;
+    return bi;
+}
+
+static Package **bucket_get(NameIndex *idx, const char *name, bool create, size_t *out_count) {
+    size_t bi = bucket_get_index(idx, name, create);
+    if (bi == SIZE_MAX) { *out_count = 0; return NULL; }
+    *out_count = idx->buckets[bi].count;
+    return idx->buckets[bi].items;
 }
 
 static void bucket_push(NameIndex *idx, const char *name, Package *p) {
-    for (size_t i = 0; i < idx->count; i++) {
-        if (dpm_streq(idx->buckets[i].name, name)) {
-            NameBucket *b = &idx->buckets[i];
-            if (b->count == b->cap) { b->cap = b->cap ? b->cap * 2 : 4; b->items = realloc(b->items, b->cap * sizeof(Package *)); }
-            b->items[b->count++] = p;
-            return;
-        }
+    size_t bi = bucket_get_index(idx, name, true);
+    NameBucket *b = &idx->buckets[bi];
+    /* 同名同版本同 filename 去重（同桶内线性，桶通常很小） */
+    for (size_t i = 0; i < b->count; i++) {
+        if (dpm_streq(b->items[i]->name, p->name) && dpm_streq(b->items[i]->version, p->version) &&
+            dpm_streq(b->items[i]->filename, p->filename)) return;
     }
-    if (idx->count == idx->cap) {
-        idx->cap = idx->cap ? idx->cap * 2 : 32;
-        idx->buckets = realloc(idx->buckets, idx->cap * sizeof(NameBucket));
+    if (b->count == b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 4;
+        b->items = realloc(b->items, b->cap * sizeof(Package *));
     }
-    NameBucket *b = &idx->buckets[idx->count++];
-    b->name = dpm_strdup(name); b->count = 1; b->cap = 4;
-    b->items = malloc(b->cap * sizeof(Package *));
-    b->items[0] = p;
+    b->items[b->count++] = p;
 }
 
 static void name_index_free(NameIndex *idx) {
     for (size_t i = 0; i < idx->count; i++) { free(idx->buckets[i].name); free(idx->buckets[i].items); }
-    free(idx->buckets);
-    idx->buckets = NULL; idx->count = idx->cap = 0;
+    free(idx->buckets); free(idx->slots);
+    idx->buckets = NULL; idx->slots = NULL; idx->count = idx->cap = idx->slot_cap = 0;
 }
 
 /* identity: Name\nVersion\nFilename */
@@ -198,6 +239,64 @@ typedef struct {
     bool failed_hard;
 } SolveCtx;
 
+/* 表达式 expr（conflicts/breaks 字段）是否被包 p 满足 */
+static bool dep_expr_satisfied_by(const char *expr, const Package *p) {
+    if (!expr || !*expr) return false;
+    size_t gc;
+    DepGroup *groups = parse_dep_groups(expr, &gc);
+    bool hit = false;
+    for (size_t gi = 0; gi < gc && !hit; gi++)
+        for (size_t ai = 0; ai < groups[gi].alt_count; ai++)
+            if (pkg_satisfies(p, &groups[gi].alts[ai])) { hit = true; break; }
+    free_dep_groups(groups, gc);
+    return hit;
+}
+
+/* 候选包 p 是否与当前已选集合冲突（双向检查 conflicts/breaks）。
+   用于避免把互斥的 virtual provider（如 libqt5gui5t64 与 libqt5gui5-gles）
+   同时选入安装计划。 */
+static bool cand_conflicts_selected(SolveCtx *c, const Package *p) {
+    for (size_t i = 0; i < c->selected.count; i++) {
+        Package *q = c->selected.vals[i];
+        if (dpm_streq(q->name, p->name)) continue;
+        if (dep_expr_satisfied_by(p->conflicts, q) || dep_expr_satisfied_by(p->breaks, q)) return true;
+        if (dep_expr_satisfied_by(q->conflicts, p) || dep_expr_satisfied_by(q->breaks, p)) return true;
+    }
+    return false;
+}
+
+/* 前向一层检测：候选 p 的必需依赖是否会强制引入与已选集合冲突的包。
+   典型场景：libqt5quick5-gles 自身不冲突，但它唯一依赖 libqt5gui5-gles，
+   而已选集合中已有互斥的 libqt5gui5t64。仅看直接冲突会漏判，导致两者并存。 */
+static bool cand_will_conflict(SolveCtx *c, const Package *p) {
+    if (cand_conflicts_selected(c, p)) return true;
+    const char *fields[] = {p->predepends, p->depends};
+    for (int fi = 0; fi < 2; fi++) {
+        if (!fields[fi] || !*fields[fi]) continue;
+        size_t gc;
+        DepGroup *groups = parse_dep_groups(fields[fi], &gc);
+        for (size_t gi = 0; gi < gc; gi++) {
+            /* 该依赖组若已被选中集满足，不会引入新包，跳过 */
+            bool sat = false;
+            for (size_t j = 0; j < groups[gi].alt_count && !sat; j++)
+                if (satisfied_by_selected(&c->selected, &groups[gi].alts[j])) sat = true;
+            if (sat) continue;
+            for (size_t j = 0; j < groups[gi].alt_count && !sat; j++) {
+                DependencyAlt *alt = &groups[gi].alts[j];
+                Package **tmp = NULL; size_t tc = 0;
+                collect_candidates(&c->by_name, &c->by_provide, alt, NULL, &tmp, &tc);
+                for (size_t k = 0; k < tc; k++) {
+                    if (cand_conflicts_selected(c, tmp[k])) { sat = true; break; }
+                }
+                free(tmp);
+            }
+            if (sat) { free_dep_groups(groups, gc); return true; }
+        }
+        free_dep_groups(groups, gc);
+    }
+    return false;
+}
+
 static Package *find_candidate_by_identity(SolveCtx *c, const char *name, const char *identity) {
     size_t bc;
     Package **arr = bucket_get(&c->by_name, name, false, &bc);
@@ -271,8 +370,13 @@ static bool resolve_package(SolveCtx *c, Package *p) {
             free(cands);
             break;
         }
-        /* 选择第一个候选（最高版本） */
-        Package *chosen = cands[0];
+        /* 选择候选：优先最高版本，但跳过会与已选集合冲突的互斥 provider
+           （含前向一层依赖，如 quick5-gles 会强制拉入 gui5-gles） */
+        Package *chosen = NULL;
+        for (size_t ci = 0; ci < cc; ci++) {
+            if (!cand_will_conflict(c, cands[ci])) { chosen = cands[ci]; break; }
+        }
+        if (!chosen) chosen = cands[0]; /* 全部冲突：沿用最高版本，交由 audit_conflicts 报告 */
         Package *existing = sel_find(&c->selected, chosen->name);
         if (existing && compare_versions(existing->version, chosen->version) != 0) {
             /* 检查已选包是否满足该组 */
@@ -386,6 +490,14 @@ static Package *order_for_install(Selected *s, const InstalledMap *installed, si
 Package *solve_install_plan(Package *roots, size_t root_count,
                             const InstalledMap *installed, size_t *out_count) {
     *out_count = 0;
+    /* 依赖求解是 CPU 密集阶段：给用户明确反馈，避免误以为卡死。
+       加载大索引（可能上百 MB）与展开依赖树都可能耗时数十秒。 */
+    printf("正在分析依赖关系，请稍候…\n");
+    fflush(stdout);
+    if (dpm_progress_enabled()) {
+        fprintf(stderr, "#dpm-progress solve 0 [0/%zu] 分析依赖\n", root_count);
+        fflush(stderr);
+    }
     load_packages(&g_ctx);
     SolveCtx c;
     memset(&c, 0, sizeof(c));
@@ -410,8 +522,12 @@ Package *solve_install_plan(Package *roots, size_t root_count,
     bool ok = true;
     for (size_t i = 0; i < root_count && ok; i++) ok = resolve_package(&c, &roots[i]);
     if (ok) ok = audit_conflicts(&c.selected, installed);
-    if (!ok) { sel_free(&c.selected); name_index_free(&c.by_name); name_index_free(&c.by_provide); sv_free(&c.visiting); sv_free(&c.resolved); return NULL; }
+    if (!ok) {
+        if (dpm_progress_enabled()) { fprintf(stderr, "#dpm-progress solve 100 [0/%zu] 分析失败\n", root_count); fflush(stderr); }
+        sel_free(&c.selected); name_index_free(&c.by_name); name_index_free(&c.by_provide); sv_free(&c.visiting); sv_free(&c.resolved); return NULL;
+    }
     Package *ordered = order_for_install(&c.selected, installed, out_count);
+    if (dpm_progress_enabled()) { fprintf(stderr, "#dpm-progress solve 100 [%zu/%zu] 分析完成\n", *out_count, *out_count); fflush(stderr); }
     sel_free(&c.selected);
     name_index_free(&c.by_name); name_index_free(&c.by_provide);
     sv_free(&c.visiting); sv_free(&c.resolved);

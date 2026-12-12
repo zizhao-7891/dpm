@@ -1,3 +1,30 @@
+# dpm v0.2.7 — 修复 install 卡死：依赖求解提速 13 倍 + 冲突消解
+
+## v0.2.7 亮点
+
+### 修复：`dpm install` 更新索引后长时间无响应
+- **现象**：`dpm install elisa` 显示"正在更新索引"到 100% 后长时间没有任何输出，
+  看似卡死（实测 43 秒 CPU 跑满）。
+- **根因一（性能）**：依赖求解的名字索引（`bucket_get`/`bucket_push`）用线性扫描，
+  在 12 万包规模退化为 O(n²)——`dpm_streq` 被调用约 **40 亿次**。
+  改用**哈希表 + 开放寻址槽位**后，elisa 求解从 **43 秒降到 3.4 秒**（提速 13 倍）。
+- **根因二（无反馈）**：求解阶段此前完全静默。现在输出"正在分析依赖关系，请稍候…"，
+  并向 GUI 输出 `#dpm-progress solve 0→100` 协议行，任务面板实时显示求解进度。
+
+### 修复：virtual provider 冲突导致 KDE/Qt 大包装不上
+- elisa 等 KDE 应用依赖 `libqt5gui5 | libqt5gui5-gles` 这类二选一 provider。
+  旧贪心求解器选了版本更高的 `libqt5quick5-gles`，它又强制拉入 `libqt5gui5-gles`，
+  与已选的 OpenGL 版 `libqt5gui5t64` 互斥 → `依赖冲突` 安装失败。
+- 选候选时新增**前向一层冲突检测**（含间接依赖），自动跳过会引入互斥包的 provider。
+  elisa 现正确解出 196 个包，无冲突。
+
+### 修复：`free_changes` 释放了错误指针（潜在崩溃）
+- `free_changes()` 循环里推进了数组指针 `c`，结尾却 `free(c)` 释放"原指针 + n"
+  （数组末尾之外），导致 `free(): invalid pointer` → signal 6 崩溃。
+  改为 `free(c - n)` 释放原数组指针。经 AddressSanitizer 验证零错误。
+
+---
+
 # dpm v0.2.6 — pkexec 默认提权 + PolicyKit action
 
 ## v0.2.6 亮点

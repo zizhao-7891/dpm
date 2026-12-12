@@ -10,7 +10,8 @@
 /* ============ 变更集显示与确认 ============ */
 static void free_changes(PackageChange *c, size_t n) {
     for (size_t i = 0; i < n; i++) { free(c->name); free(c->current_version); free(c->target_version); free(c->reason); c++; }
-    free(c);
+    /* c 已被循环推进 n 次，必须释放原数组指针，而不是 c（原指针 + n） */
+    free(c - n);
 }
 
 static bool confirm_changes(const char *action, PackageChange *changes, size_t count) {
