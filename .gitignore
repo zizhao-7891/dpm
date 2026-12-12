@@ -11,3 +11,4 @@ dist/
 *.o
 *.so
 dpm.cross
+gmon.out
