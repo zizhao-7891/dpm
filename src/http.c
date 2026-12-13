@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef struct {
     FILE *f;
@@ -21,6 +22,7 @@ typedef struct {
     const char *label;
     double last_out;
     double started;
+    int last_pct;    /* 上次绘制的百分比：未推进则不重绘，避免刷屏 */
     bool human;      /* CLI 下是否显示人类可读进度条 */
     bool finished;
 } ProgCtx;
@@ -31,9 +33,10 @@ static double prog_now(void) {
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-/* 人类可读下载进度条：包名 [###---] 45% 剩余 8s 1.2 MB/s —— \r 原地刷新。
-   label 是包名；末段同时显示预计剩余时间（ETA）与速度。 */
-/* force_complete: 收尾时强制 100% 并显示"完成" */
+/* 人类可读下载进度条：
+   下载中 "[1/12] htop [####----] 45% 剩余 8s 1.2 MB/s"
+   完成态 "[1/12] htop [########] 100% 用时 3s 1.1 MB/s" —— \r 原地刷新。
+   label 由调用方拼好（含 [i/n] 计数）；末段为时间 + 平均速度。 */
 static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dlnow, bool force_complete) {
     int pct = force_complete ? 100 : (dltotal > 0 ? (int)(dlnow * 100 / dltotal) : 0);
     if (pct > 100) pct = 100;
@@ -41,23 +44,24 @@ static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dl
     dpm_render_bar(pct, bar, sizeof(bar));
     double elapsed = prog_now() - pc->started;
     double speed = elapsed > 0 ? (double)dlnow / elapsed : 0;
-    char eta[32];
+    char tlabel[48];  /* 含"剩余"/"用时"前缀的完整时间字段 */
     if (force_complete) {
-        snprintf(eta, sizeof(eta), "完成");
+        long sec = (long)elapsed;
+        if (sec >= 60) snprintf(tlabel, sizeof(tlabel), "用时 %ldm%02lds", sec / 60, sec % 60);
+        else           snprintf(tlabel, sizeof(tlabel), "用时 %lds", sec);
     } else if (speed > 0 && dltotal > dlnow) {
         long rem = (long)((double)(dltotal - dlnow) / speed);
-        if (rem >= 3600)      snprintf(eta, sizeof(eta), "%ldh%02ldm%02lds", rem / 3600, (rem % 3600) / 60, rem % 60);
-        else if (rem >= 60)   snprintf(eta, sizeof(eta), "%ldm%02lds", rem / 60, rem % 60);
-        else                  snprintf(eta, sizeof(eta), "%lds", rem);
+        if (rem >= 3600)      snprintf(tlabel, sizeof(tlabel), "剩余 %ldh%02ldm%02lds", rem / 3600, (rem % 3600) / 60, rem % 60);
+        else if (rem >= 60)   snprintf(tlabel, sizeof(tlabel), "剩余 %ldm%02lds", rem / 60, rem % 60);
+        else                  snprintf(tlabel, sizeof(tlabel), "剩余 %lds", rem);
     } else {
-        snprintf(eta, sizeof(eta), "计算中");
+        snprintf(tlabel, sizeof(tlabel), "计算中");
     }
     char spd[32];
-    if (force_complete)      snprintf(spd, sizeof(spd), "");
-    else if (speed >= 1024 * 1024) snprintf(spd, sizeof(spd), " %.2f MB/s", speed / 1024 / 1024);
-    else if (speed > 0)            snprintf(spd, sizeof(spd), " %.0f KB/s", speed / 1024);
-    else                           snprintf(spd, sizeof(spd), "");
-    printf("\r%s [%s] %3d%% 剩余 %s%s\033[K", pc->label, bar, pct, eta, spd);
+    if (speed >= 1024 * 1024) snprintf(spd, sizeof(spd), " %.2f MB/s", speed / 1024 / 1024);
+    else if (speed > 0)       snprintf(spd, sizeof(spd), " %.0f KB/s", speed / 1024);
+    else                      spd[0] = '\0';
+    printf("\r%s [%s] %3d%% %s%s\033[K", pc->label, bar, pct, tlabel, spd);
     fflush(stdout);
 }
 
@@ -66,14 +70,20 @@ static int xferinfo_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
     ProgCtx *pc = (ProgCtx *)clientp;
     (void)ultotal; (void)ulnow;
     double now = prog_now();
-    if (now - pc->last_out < 0.1) return 0;  /* 节流：0.1s 一次 */
-    pc->last_out = now;
+    if (now - pc->last_out < 0.25) return 0;  /* 节流：0.25s 一次，降低刷新频率 */
+    int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : 0;
+    if (pct > 100) pct = 100;
     if (dpm_progress_enabled()) {
-        int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : -1;
+        pc->last_out = now;
         fprintf(stderr, "#dpm-progress download %d %s\n", pct, pc->label);
         fflush(stderr);
     } else if (pc->human) {
-        render_human_download(pc, dltotal, dlnow, false);
+        /* 仅在百分比真正推进时重绘，同一进度不反复刷屏 */
+        if (pct != pc->last_pct) {
+            pc->last_out = now;
+            pc->last_pct = pct;
+            render_human_download(pc, dltotal, dlnow, false);
+        }
     }
     return 0;
 }
@@ -133,8 +143,12 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
         size_t dl = strlen(label_buf);
         if (dl > 4 && dpm_endswith(label_buf, ".deb")) label_buf[dl - 4] = '\0';
     }
+    /* 人类进度条仅在 stdout 是终端时绘制：管道/重定向/GUI 捕获下 \r 会变成
+       一堆控制字符刷屏，此时保持静默（GUI 有自己的 #dpm-progress 协议行）。 */
     ProgCtx pctx = { .label = label_buf, .last_out = 0, .started = prog_now(),
-                     .human = is_package && !dpm_progress_enabled(), .finished = false };
+                     .last_pct = -1,
+                     .human = is_package && !dpm_progress_enabled() && isatty(STDOUT_FILENO),
+                     .finished = false };
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &pctx);

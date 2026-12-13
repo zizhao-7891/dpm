@@ -271,8 +271,9 @@ static char *package_url(const Package *p) {
     return url;
 }
 
-/* 下载单个包，返回缓存路径（需 free），失败 NULL */
-static char *download_one(Package *p) {
+/* 下载单个包，返回缓存路径（需 free），失败 NULL
+   idx/total 用于进度条显示 "[i/n] 包名" 批次计数 */
+static char *download_one(Package *p, size_t idx, size_t total) {
     char *dest = package_cache_path(p);
     dpm_mkdir_p(PACKAGE_DIR);
     if (dpm_file_exists(dest) && p->sha256 && *p->sha256 && dpm_file_has_hash(dest, p->sha256)) {
@@ -286,7 +287,9 @@ static char *download_one(Package *p) {
     char *uuid = dpm_uuid_hex();
     char *part = malloc(strlen(dest) + strlen(uuid) + 16);
     sprintf(part, "%s.%s.part", dest, uuid);
-    if (dpm_http_download(url, part, NULL, -1, -1, NULL, p->name) != 0) {
+    char label[256];
+    snprintf(label, sizeof(label), "[%zu/%zu] %s", idx + 1, total, p->name);
+    if (dpm_http_download(url, part, NULL, -1, -1, NULL, label) != 0) {
         free(part); free(url); free(uuid); free(dest); return NULL;
     }
     if (p->sha256 && *p->sha256 && !dpm_file_has_hash(part, p->sha256)) {
@@ -308,7 +311,7 @@ StrVec download_packages(Package *pkgs, size_t count) {
             fprintf(stderr, "#dpm-progress download %d [%zu/%zu] %s\n", pct, i + 1, count, pkgs[i].name);
             fflush(stderr);
         }
-        char *path = download_one(&pkgs[i]);
+        char *path = download_one(&pkgs[i], i, count);
         if (!path) {
             fprintf(stderr, "错误: 无法下载软件包 %s\n", pkgs[i].name);
             /* 清理已下载的 */
