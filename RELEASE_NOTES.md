@@ -1,3 +1,13 @@
+# dpm v0.4.0 — Discover 风格 GUI + 安装本地包 / 双击 .deb 打开
+
+- **Discover 风格界面**：重构为左侧分类导航栏（全部软件 / 已安装 / 可升级 / 软件源 / 任务）+ 顶部 HeaderBar（搜索 + 窗口按钮）+ 应用卡片网格 + 右侧详情面板 + 底部任务进度。点击卡片在右侧显示包名、版本、描述、依赖、大小及安装/卸载按钮
+- **安装本地软件包**：顶部新增「安装本地软件包」按钮，打开文件选择器选 .deb，解析元数据后在详情面板展示并提供「安装」按钮（走 `dpm install <path>`）
+- **双击 .deb 打开 dpm**：注册 MIME 关联 `application/vnd.debian.binary-package`，双击 .deb 直接弹出 dpm 界面并显示该包详情；`dpm gui <file.deb>` 也可直接打开
+- 保留原有任务队列、进度解析、任务完成后自动刷新包列表、升级 dpm 自身、Breeze/商店双主题
+- 单测 29/29 通过，CLI/GUI 均编译通过，Screenshot 实测布局与本地包预览正常
+
+---
+
 # dpm v0.3.3 — 修复仓库改名后 upgrade-dpm 失效
 
 - **修复自升级失效**：GitHub 账号从 `zizhao-7891` 改名为 `zizhao-lito` 后，`upgrade-dpm` 因 URL 校验写死旧账号名而报「未找到有效的升级包资产」。现改为：

@@ -1,7 +1,8 @@
 /*
  * gui.c - GTK3 图形界面（dpm 软件商店）
  *
- * spark-store 风格：HeaderBar + 卡片网格 + 彩色徽标 + 任务队列进度条。
+ * Discover 风格：左侧分类导航栏 + 顶部 HeaderBar + 应用卡片网格 +
+ * 右侧详情面板 + 底部任务进度；支持安装本地 .deb（按钮/双击打开）。
  * 通过 fork/exec 调用 dpm 自身的 CLI 子命令，解析 "#dpm-progress" 行驱动进度。
  */
 #ifdef WITH_GUI
@@ -15,8 +16,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* 前向声明：任务完成后需重载包列表（定义见下方） */
+/* 前向声明 */
 static void refresh_packages(const char *filter);
+static void refresh_sources(void);
 
 /* ============ 任务模型 ============ */
 typedef enum { TASK_WAITING = 0, TASK_RUNNING, TASK_DONE, TASK_FAILED } TaskStatus;
@@ -28,7 +30,7 @@ typedef struct {
     TaskStatus status;
     int progress;          /* 0-100 */
     char *detail;          /* 当前子项目 */
-    gboolean refresh_after;/* 任务成功后自动重载包列表（install/remove/upgrade/update 等） */
+    gboolean refresh_after;/* 任务成功后自动重载包列表 */
     /* UI 元件 */
     GtkWidget *row;
     GtkWidget *spinner;
@@ -38,76 +40,99 @@ typedef struct {
 
 typedef struct {
     GtkWidget *window;
-    /* 软件包页 */
-    GtkWidget *flow;               /* 卡片网格 */
+    GtkWidget *header;
     GtkWidget *search_entry;
-    GtkWidget *btn_install, *btn_remove, *btn_purge, *btn_reinstall;
-    GtkWidget *btn_download, *btn_hold, *btn_unhold, *btn_upgrade, *btn_fix;
+
+    /* 左侧导航 + 内容栈 */
+    GtkWidget *nav_list;
+    GtkWidget *stack;
+    char *category;              /* software | installed | upgradable */
+
+    /* 软件页 */
+    GtkWidget *flow;             /* 卡片网格 */
+    GtkWidget *detail_panel;     /* 右侧详情面板 */
+    GtkWidget *detail_icon, *detail_name, *detail_ver, *detail_status;
+    GtkWidget *detail_desc, *detail_deps, *detail_size;
+    GtkWidget *detail_install, *detail_remove;
+    char *detail_pkg;            /* 当前详情的包名（仓库包） */
+    gboolean detail_is_local;    /* 详情是否为本地包 */
+    Package *local_pkg;          /* 双击/选择的本地包（含 local_path） */
+
     /* 软件源页 */
     GtkWidget *sources_view;
     GtkTextBuffer *sources_buffer;
+
     /* 任务页 */
-    GtkWidget *task_list;          /* 任务队列容器 */
+    GtkWidget *task_list;
     GtkWidget *log_view;
     GtkTextBuffer *log_buffer;
-    /* 进度 */
+
+    /* 底部 */
     GtkWidget *progress_bar;
     GtkWidget *statusbar;
     guint status_ctx;
+
     /* 数据 */
     char *selected_pkg;
-    GPtrArray *tasks;              /* GuiTask* */
+    GPtrArray *tasks;
     GMutex task_lock;
     gboolean worker_busy;
 } GuiApp;
 
 static GuiApp g_app;
 
-/* ============ CSS 主题（spark-store 风格） ============ */
+/* ============ CSS 主题（Discover 风格） ============ */
 static const char *DPM_CSS =
-"window { background: #f2f4f8; }"
-"headerbar { background: linear-gradient(to bottom, #2196f3, #1976d2); color: #fff; padding: 6px 10px; }"
-"headerbar .title { font-weight: bold; font-size: 17px; color: #fff; }"
-"headerbar entry { border-radius: 14px; padding: 5px 12px; background: rgba(255,255,255,0.92); border: none; min-width: 260px; }"
-"notebook > header { background: #ffffff; border-bottom: 1px solid #e0e4ea; padding: 2px 8px; }"
-"notebook tab { padding: 8px 18px; font-weight: 600; color: #5f6b7a; border-radius: 6px 6px 0 0; }"
-"notebook tab:checked { color: #1976d2; box-shadow: inset 0 -3px 0 #1976d2; }"
-".card { background: #ffffff; border-radius: 10px; padding: 12px 14px; margin: 6px; "
-"        border: 1px solid #e6eaf0; }"
-".card:hover { border-color: #90caf9; box-shadow: 0 2px 10px rgba(25,118,210,0.16); }"
-".card:selected, .card.selected { border-color: #1976d2; box-shadow: 0 0 0 2px rgba(25,118,210,0.35); }"
+"window { background: #f5f6f8; }"
+"headerbar { background: #ffffff; color: #2c3e50; padding: 6px 10px; "
+"            border-bottom: 1px solid #e4e8ee; }"
+"headerbar .title { font-weight: bold; font-size: 16px; }"
+"headerbar entry { border-radius: 16px; padding: 6px 14px; background: #f1f3f6; "
+"                  border: 1px solid #dfe4ea; min-width: 280px; }"
+".nav { background: #ffffff; border-right: 1px solid #e4e8ee; }"
+".nav row { padding: 10px 14px; border-radius: 8px; margin: 2px 6px; color: #5a6673; }"
+".nav row:checked { background: #e8f1fd; color: #1a73e8; }"
+".nav row label { font-weight: 600; }"
+".card { background: #ffffff; border-radius: 12px; padding: 12px; margin: 6px; "
+"        border: 1px solid #e8ecf1; }"
+".card:hover { border-color: #90caf9; box-shadow: 0 2px 10px rgba(26,115,232,0.16); }"
+".card:selected, .card.selected { border-color: #1a73e8; box-shadow: 0 0 0 2px rgba(26,115,232,0.35); }"
 ".pkg-name { font-size: 14px; font-weight: 700; color: #20262e; }"
-".pkg-ver  { font-size: 11px; color: #8a94a2; }"
-".pkg-desc { font-size: 12px; color: #5f6b7a; }"
+".pkg-ver  { font-size: 11px; color: #9aa4b1; }"
+".pkg-desc { font-size: 12px; color: #66727f; }"
 ".badge { border-radius: 10px; padding: 2px 10px; font-size: 11px; font-weight: 600; }"
-".badge-ok     { background: #e3f2e6; color: #2e7d32; }"
-".badge-upgrade{ background: #fff3e0; color: #e65100; }"
-".badge-none   { background: #eef1f5; color: #77828f; }"
+".badge-ok     { background: #e6f4ea; color: #2e7d32; }"
+".badge-upgrade{ background: #fef0e0; color: #e65100; }"
+".badge-none   { background: #eef1f5; color: #78828f; }"
 "button { border-radius: 7px; padding: 6px 14px; font-weight: 600; box-shadow: none; }"
-"button:hover { box-shadow: 0 1px 4px rgba(0,0,0,0.12); }"
-"button.suggested-action { background: #1976d2; color: #fff; border: none; }"
+"button.suggested-action { background: #1a73e8; color: #fff; border: none; }"
 "button.destructive-action { background: #e53935; color: #fff; border: none; }"
-"button.flat { background: #eef2f7; color: #37474f; border: none; }"
-".toolbar { background: #ffffff; border-bottom: 1px solid #e6eaf0; padding: 8px 10px; }"
+"button.flat { background: #eff2f6; color: #37474f; border: none; }"
+".detail { background: #ffffff; border-left: 1px solid #e4e8ee; padding: 18px; }"
+".detail-title { font-size: 20px; font-weight: 700; color: #20262e; }"
+".detail-sec { font-size: 13px; font-weight: 600; color: #5a6673; }"
+".detail-body { font-size: 13px; color: #45525f; }"
+".toolbar { background: #ffffff; border-bottom: 1px solid #e8ecf1; padding: 8px 12px; }"
 "progressbar trough { background: #e3e8ef; border-radius: 8px; min-height: 8px; }"
-"progressbar progress { background: linear-gradient(to bottom, #42a5f5, #1976d2); border-radius: 8px; }"
-".task-row { background: #ffffff; border-radius: 8px; padding: 8px 12px; margin: 4px 2px; border: 1px solid #e8ecf2; }"
+"progressbar progress { background: linear-gradient(to bottom, #42a5f5, #1a73e8); border-radius: 8px; }"
+".task-row { background: #ffffff; border-radius: 8px; padding: 8px 12px; margin: 4px 2px; "
+"            border: 1px solid #e8ecf2; }"
 "scrolledwindow { background: transparent; }"
-"textview { font-family: monospace; font-size: 12px; background: #1e242c; color: #d5dbe3; border-radius: 8px; padding: 8px; }"
-".statusbar { background: #ffffff; border-top: 1px solid #e0e4ea; }";
+"textview { font-family: monospace; font-size: 12px; background: #1e242c; color: #d5dbe3; "
+"           border-radius: 8px; padding: 8px; }"
+".statusbar { background: #ffffff; border-top: 1px solid #e4e8ee; }";
 
-/* 系统主题模式（Breeze 等）：只做布局微调，配色完全交给系统主题 */
+/* 系统主题模式（Breeze 等）：只做布局微调，配色交给系统主题 */
 static const char *DPM_CSS_MIN =
 ".card { padding: 10px; margin: 4px; }"
 ".pkg-name { font-weight: bold; }"
 ".pkg-ver { font-size: 11px; opacity: 0.65; }"
 ".pkg-desc { font-size: 12px; opacity: 0.8; }"
 ".badge { padding: 2px 8px; font-weight: 600; }"
+".detail-title { font-weight: bold; }"
 ".task-row { padding: 6px 8px; margin: 2px 0; }"
 "textview { font-family: monospace; }";
 
-/* 主题模式判定：--theme=store|system 或 DPM_GUI_THEME 覆盖；
- * 自动规则：KDE Plasma 或当前 GTK 主题名含 breeze → 跟随系统（Breeze），否则商店皮肤 */
 static gboolean use_store_skin(int argc, char **argv) {
     const char *env = getenv("DPM_GUI_THEME");
     if (env && !g_ascii_strcasecmp(env, "store")) return TRUE;
@@ -119,7 +144,6 @@ static gboolean use_store_skin(int argc, char **argv) {
     const char *xdg = getenv("XDG_CURRENT_DESKTOP");
     if (getenv("KDE_FULL_SESSION") || (xdg && strcasestr(xdg, "KDE")))
         return FALSE;
-    /* breeze-gtk-theme 已作为依赖安装：只要 Breeze 主题存在就用它 */
     if (g_file_test("/usr/share/themes/Breeze", G_FILE_TEST_IS_DIR) ||
         g_file_test("/usr/share/themes/Breeze-Dark", G_FILE_TEST_IS_DIR))
         return FALSE;
@@ -147,8 +171,6 @@ static void append_log(const char *text) {
     gtk_text_buffer_move_mark(g_app.log_buffer, mark, &end);
     gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(g_app.log_view), mark, 0.0, TRUE, 0.0, 1.0);
 }
-
-/* 工作线程 → 主线程写日志（GTK 不允许跨线程操作 TextBuffer） */
 static gboolean append_log_idle(gpointer data) {
     char *text = data;
     append_log(text);
@@ -159,7 +181,6 @@ static void append_log_async(const char *text) {
     if (!text) return;
     g_idle_add(append_log_idle, g_strdup(text));
 }
-
 static void status_msg(const char *msg) {
     gtk_statusbar_pop(GTK_STATUSBAR(g_app.statusbar), g_app.status_ctx);
     gtk_statusbar_push(GTK_STATUSBAR(g_app.statusbar), g_app.status_ctx, msg);
@@ -177,7 +198,6 @@ static GuiTask *task_new(const char *desc, char **argv, int argc) {
     return t;
 }
 
-/* 线程 → UI 更新（经 g_idle_add） */
 typedef struct { GuiTask *task; char *msg; int progress; } TaskUpdate;
 
 static gboolean task_update_idle(gpointer data) {
@@ -228,11 +248,8 @@ static gboolean task_finish_idle(gpointer data) {
     gchar *line = g_strdup_printf("\n── %s：%s ──\n", t->desc, t->status == TASK_DONE ? "完成" : "失败");
     append_log(line);
     g_free(line);
-    /* 总进度条复位 */
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(g_app.progress_bar), 0.0);
     gtk_progress_bar_set_text(GTK_PROGRESS_BAR(g_app.progress_bar), "就绪");
-    /* 改变了索引/包状态的任务成功后，自动重载包列表——无需用户重启 GUI。
-       保留当前搜索关键字作为过滤条件。 */
     if (t->status == TASK_DONE && t->refresh_after) {
         const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
         refresh_packages(text && *text ? text : NULL);
@@ -254,12 +271,10 @@ static void feed_output_line(GuiTask *t, const char *line) {
             return;
         }
     }
-    /* 普通输出 → 日志（工作线程，必须经 g_idle_add 回主线程） */
     append_log_async(line);
     append_log_async("\n");
 }
 
-/* 工作线程：执行一个任务 */
 static gpointer task_worker(gpointer data) {
     GuiTask *t = data;
     t->status = TASK_RUNNING;
@@ -283,12 +298,11 @@ static gpointer task_worker(gpointer data) {
         dup2(pipefd[1], STDOUT_FILENO);
         dup2(pipefd[1], STDERR_FILENO);
         close(pipefd[1]);
-        setenv("DPM_PROGRESS", "1", 1);  /* 启用 #dpm-progress 进度协议行 */
+        setenv("DPM_PROGRESS", "1", 1);
         execv(t->argv[0], t->argv);
         _exit(127);
     }
     close(pipefd[1]);
-    /* 按行读取并解析 */
     char buf[4096], line[4096];
     size_t linelen = 0;
     ssize_t n;
@@ -310,7 +324,6 @@ static gpointer task_worker(gpointer data) {
     t->status = (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? TASK_DONE : TASK_FAILED;
     g_idle_add(task_finish_idle, t);
 
-    /* 执行完毕，处理下一个任务 */
     g_mutex_lock(&g_app.task_lock);
     g_app.worker_busy = FALSE;
     GuiTask *next = NULL;
@@ -326,12 +339,10 @@ static gpointer task_worker(gpointer data) {
     return NULL;
 }
 
-/* 入队执行（串行，避免并发冲突） */
 static void task_enqueue(const char *desc, char **argv, int argc, gboolean refresh_after) {
     GuiTask *t = task_new(desc, argv, argc);
     t->refresh_after = refresh_after;
 
-    /* 任务面板行 */
     t->row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_style_context_add_class(gtk_widget_get_style_context(t->row), "task-row");
     t->spinner = gtk_spinner_new();
@@ -350,7 +361,6 @@ static void task_enqueue(const char *desc, char **argv, int argc, gboolean refre
     gtk_box_pack_start(GTK_BOX(g_app.task_list), t->row, FALSE, FALSE, 0);
 
     g_ptr_array_add(g_app.tasks, t);
-
     g_mutex_lock(&g_app.task_lock);
     if (!g_app.worker_busy) {
         g_app.worker_busy = TRUE;
@@ -360,8 +370,7 @@ static void task_enqueue(const char *desc, char **argv, int argc, gboolean refre
     g_mutex_unlock(&g_app.task_lock);
 }
 
-/* 便捷封装：以 -y 前缀执行 dpm 子命令；--progress 走 argv（pkexec 会清洗环境变量）；
-   --from-gui 标记让 CLI 入口知道这是 GUI 派生任务、允许 pkexec 提权（纯终端则要求 sudo） */
+/* 以 -y/--progress/--from-gui 前缀执行 CLI 子命令 */
 static void run_cmd(const char *desc, const char *const *args, int argc) {
     char **argv = g_new0(char *, argc + 5);
     argv[0] = g_strdup("/proc/self/exe");
@@ -369,7 +378,6 @@ static void run_cmd(const char *desc, const char *const *args, int argc) {
     argv[2] = g_strdup("--progress");
     argv[3] = g_strdup("--from-gui");
     for (int i = 0; i < argc; i++) argv[4 + i] = g_strdup(args[i]);
-    /* 会改变索引/已装状态的子命令，完成后自动重载包列表 */
     gboolean refresh = FALSE;
     if (argc > 0) {
         const char *c = args[0];
@@ -384,6 +392,66 @@ static void run_cmd(const char *desc, const char *const *args, int argc) {
     g_free(argv);
 }
 
+/* ============ 详情面板 ============ */
+static void show_detail_panel(const Package *p, const char *status, gboolean is_local) {
+    g_free(g_app.detail_pkg);
+    g_app.detail_pkg = g_strdup(p->name);
+    g_app.detail_is_local = is_local;
+
+    gtk_label_set_text(GTK_LABEL(g_app.detail_name), p->name);
+    gtk_image_set_from_icon_name(GTK_IMAGE(g_app.detail_icon), "application-x-deb", GTK_ICON_SIZE_DIALOG);
+
+    gchar *v = g_strdup_printf("版本 %s", p->version ? p->version : "-");
+    gtk_label_set_text(GTK_LABEL(g_app.detail_ver), v);
+    g_free(v);
+    gtk_label_set_text(GTK_LABEL(g_app.detail_status), status);
+
+    const char *desc = p->description ? p->description : "（无描述）";
+    gtk_label_set_text(GTK_LABEL(g_app.detail_desc), desc);
+
+    const char *deps = (p->depends && *p->depends) ? p->depends : "（无）";
+    gchar *dt = g_strdup_printf("依赖: %s", deps);
+    gtk_label_set_text(GTK_LABEL(g_app.detail_deps), dt);
+    g_free(dt);
+
+    if (p->size > 0) {
+        gchar *sz = g_strdup_printf("大小: %.1f MB", p->size / 1024.0 / 1024.0);
+        gtk_label_set_text(GTK_LABEL(g_app.detail_size), sz);
+        g_free(sz);
+    } else {
+        gtk_label_set_text(GTK_LABEL(g_app.detail_size), "");
+    }
+
+    gtk_widget_set_visible(g_app.detail_remove, !is_local);
+    gtk_widget_set_visible(g_app.detail_panel, TRUE);
+}
+
+/* 打开本地 deb：解析元数据并在详情面板展示 */
+static void open_local_package(const char *path) {
+    Package *p = load_local_package(path);
+    if (!p) {
+        gchar *msg = g_strdup_printf("无法解析本地包：%s", path);
+        status_msg(msg);
+        g_free(msg);
+        return;
+    }
+    if (g_app.local_pkg) {
+        Package *old = g_app.local_pkg;
+        g_free(old->name); g_free(old->version); g_free(old->filename); g_free(old->sha256);
+        g_free(old->description); g_free(old->repo_uri); g_free(old->predepends); g_free(old->depends);
+        g_free(old->provides); g_free(old->recommends); g_free(old->conflicts); g_free(old->breaks);
+        g_free(old->local_path); free(old);
+    }
+    g_app.local_pkg = p;
+    /* 切到“全部软件”页确保详情可见 */
+    g_free(g_app.category); g_app.category = g_strdup("software");
+    gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "software");
+    show_detail_panel(p, "本地包", TRUE);
+    gchar *msg = g_strdup_printf("已载入本地包：%s %s", p->name, p->version);
+    status_msg(msg);
+    g_free(msg);
+}
+
 /* ============ 软件包卡片 ============ */
 static void on_card_clicked(GtkButton *btn, gpointer data) {
     (void)data;
@@ -391,25 +459,37 @@ static void on_card_clicked(GtkButton *btn, gpointer data) {
     if (!name) return;
     g_free(g_app.selected_pkg);
     g_app.selected_pkg = g_strdup(name);
-    gchar *s = g_strdup_printf("已选择：%s", name);
-    status_msg(s);
-    g_free(s);
+    /* 从缓存找到完整元数据填充详情 */
+    for (size_t i = 0; i < g_ctx.pkg_cache_count; i++) {
+        Package *p = &g_ctx.pkg_cache[i];
+        if (!dpm_streq(p->name, name)) continue;
+        InstalledMap installed; get_installed(&installed);
+        InstalledPkg *ip = installed_get(&installed, p->name);
+        const char *st = "未安装";
+        if (ip) st = compare_versions(ip->version, p->version) >= 0 ? "已安装" : "可升级";
+        show_detail_panel(p, st, FALSE);
+        installed_map_free(&installed);
+        break;
+    }
 }
 
 static GtkWidget *make_card(const char *name, const char *ver, const char *desc, const char *status) {
-    /* 用 GtkButton 做卡片：点击事件可靠，样式由 CSS .card 控制 */
     GtkWidget *card = gtk_button_new();
     gtk_button_set_relief(GTK_BUTTON(card), GTK_RELIEF_NONE);
     gtk_style_context_add_class(gtk_widget_get_style_context(card), "card");
-    gtk_widget_set_size_request(card, 240, -1);
+    gtk_widget_set_size_request(card, 230, -1);
     GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_add(GTK_CONTAINER(card), inner);
 
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *icon = gtk_image_new_from_icon_name("application-x-deb", GTK_ICON_SIZE_DND);
+    gtk_box_pack_start(GTK_BOX(top), icon, FALSE, FALSE, 0);
     GtkWidget *name_l = gtk_label_new(name);
     gtk_label_set_xalign(GTK_LABEL(name_l), 0.0);
     gtk_label_set_ellipsize(GTK_LABEL(name_l), PANGO_ELLIPSIZE_END);
     gtk_style_context_add_class(gtk_widget_get_style_context(name_l), "pkg-name");
-    gtk_box_pack_start(GTK_BOX(inner), name_l, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(top), name_l, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(inner), top, FALSE, FALSE, 0);
 
     GtkWidget *ver_l = gtk_label_new(ver);
     gtk_label_set_xalign(GTK_LABEL(ver_l), 0.0);
@@ -430,7 +510,6 @@ static GtkWidget *make_card(const char *name, const char *ver, const char *desc,
     if (!strcmp(status, "已安装")) gtk_style_context_add_class(bc, "badge-ok");
     else if (!strcmp(status, "可升级")) gtk_style_context_add_class(bc, "badge-upgrade");
     else gtk_style_context_add_class(bc, "badge-none");
-    /* 包一层盒子让徽标收缩为胶囊宽度 */
     GtkWidget *badge_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_pack_start(GTK_BOX(badge_box), badge, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(inner), badge_box, FALSE, FALSE, 2);
@@ -440,66 +519,39 @@ static GtkWidget *make_card(const char *name, const char *ver, const char *desc,
     return card;
 }
 
-
-/* FlowBox 选择变化 → 更新选中包 */
-static void on_flow_selection(GtkFlowBox *box, gpointer data) {
-    (void)data;
-    GList *sel = gtk_flow_box_get_selected_children(box);
-    if (!sel) return;
-    const char *name = g_object_get_data(G_OBJECT(sel->data), "pkg-name");
-    if (name) {
-        g_free(g_app.selected_pkg);
-        g_app.selected_pkg = g_strdup(name);
-        gchar *s = g_strdup_printf("已选择：%s", name);
-        status_msg(s);
-        g_free(s);
-    }
-    g_list_free(sel);
-}
-
 /* ============ 刷新包列表 ============ */
 static void refresh_packages(const char *filter) {
-    /* 清空旧卡片（释放回调数据） */
     GList *children = gtk_container_get_children(GTK_CONTAINER(g_app.flow));
-    for (GList *l = children; l; l = l->next) {
-        GList *gc = gtk_container_get_children(GTK_CONTAINER(l->data));
-        for (GList *k = gc; k; k = k->next) {
-            GList *deep = gtk_container_get_children(GTK_CONTAINER(k->data));
-            for (GList *m = deep; m; m = m->next) {
-                if (GTK_IS_LABEL(m->data)) {
-                    /* 释放 on_card_clicked 的 name 副本 */
-                }
-            }
-            g_list_free(deep);
-        }
-        g_list_free(gc);
+    for (GList *l = children; l; l = l->next)
         gtk_widget_destroy(GTK_WIDGET(l->data));
-    }
     g_list_free(children);
 
     load_packages(&g_ctx);
     InstalledMap installed;
     get_installed(&installed);
     int shown = 0;
-    for (size_t i = 0; i < g_ctx.pkg_cache_count && shown < 60; i++) {
+    for (size_t i = 0; i < g_ctx.pkg_cache_count && shown < 80; i++) {
         Package *p = &g_ctx.pkg_cache[i];
         if (filter && *filter) {
             if (!strcasestr(p->name, filter) && !(p->description && strcasestr(p->description, filter))) continue;
         }
-        /* 同名只显示最新版本 */
         bool newest = true;
         for (size_t j = 0; j < g_ctx.pkg_cache_count; j++)
             if (dpm_streq(g_ctx.pkg_cache[j].name, p->name) &&
                 compare_versions(g_ctx.pkg_cache[j].version, p->version) > 0) { newest = false; break; }
         if (!newest) continue;
 
+        InstalledPkg *ip = installed_get(&installed, p->name);
+        bool is_installed = (ip != NULL);
+        bool is_upgradable = ip && compare_versions(ip->version, p->version) < 0;
+        if (g_app.category && !strcmp(g_app.category, "installed") && !is_installed) continue;
+        if (g_app.category && !strcmp(g_app.category, "upgradable") && !is_upgradable) continue;
+
+        const char *st = "未安装";
+        if (is_installed) st = is_upgradable ? "可升级" : "已安装";
         const char *desc = p->description ? p->description : "";
         const char *nl = strchr(desc, '\n');
         gchar *shortdesc = nl ? g_strndup(desc, nl - desc) : g_strdup(desc);
-        InstalledPkg *ip = installed_get(&installed, p->name);
-        const char *st = "未安装";
-        if (ip) st = compare_versions(ip->version, p->version) >= 0 ? "已安装" : "可升级";
-
         GtkWidget *card = make_card(p->name, p->version, shortdesc, st);
         gtk_container_add(GTK_CONTAINER(g_app.flow), card);
         gtk_widget_show_all(card);
@@ -507,7 +559,7 @@ static void refresh_packages(const char *filter) {
         shown++;
     }
     installed_map_free(&installed);
-    gchar *msg = g_strdup_printf("共显示 %d 个软件包（共 %zu 个）", shown, g_ctx.pkg_cache_count);
+    gchar *msg = g_strdup_printf("共显示 %d 个软件包（索引共 %zu 个）", shown, g_ctx.pkg_cache_count);
     status_msg(msg);
     g_free(msg);
 }
@@ -520,7 +572,6 @@ static void require_selection(const char *action) {
         g_free(s);
     }
 }
-
 static void on_search(GtkButton *b, gpointer d) {
     (void)b; (void)d;
     const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
@@ -528,59 +579,26 @@ static void on_search(GtkButton *b, gpointer d) {
 }
 static void on_search_activate(GtkEntry *e, gpointer d) { on_search(NULL, d); (void)e; }
 
-static void on_install(GtkButton *b, gpointer d) {
+static void on_detail_install(GtkButton *b, gpointer d) {
     (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("安装"); return; }
-    const char *args[] = {"install", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("安装 %s", g_app.selected_pkg);
+    if (g_app.detail_is_local && g_app.local_pkg && g_app.local_pkg->local_path) {
+        const char *args[] = {"install", g_app.local_pkg->local_path};
+        gchar *desc = g_strdup_printf("安装本地包 %s", g_app.local_pkg->name);
+        run_cmd(desc, args, 2);
+        g_free(desc);
+        return;
+    }
+    if (!g_app.detail_pkg) { require_selection("安装"); return; }
+    const char *args[] = {"install", g_app.detail_pkg};
+    gchar *desc = g_strdup_printf("安装 %s", g_app.detail_pkg);
     run_cmd(desc, args, 2);
     g_free(desc);
 }
-static void on_remove(GtkButton *b, gpointer d) {
+static void on_detail_remove(GtkButton *b, gpointer d) {
     (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("卸载"); return; }
-    const char *args[] = {"remove", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("卸载 %s", g_app.selected_pkg);
-    run_cmd(desc, args, 2);
-    g_free(desc);
-}
-static void on_purge(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("彻底清除"); return; }
-    const char *args[] = {"purge", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("彻底清除 %s", g_app.selected_pkg);
-    run_cmd(desc, args, 2);
-    g_free(desc);
-}
-static void on_reinstall(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("重装"); return; }
-    const char *args[] = {"reinstall", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("重装 %s", g_app.selected_pkg);
-    run_cmd(desc, args, 2);
-    g_free(desc);
-}
-static void on_download(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("下载"); return; }
-    const char *args[] = {"download", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("下载 %s", g_app.selected_pkg);
-    run_cmd(desc, args, 2);
-    g_free(desc);
-}
-static void on_hold(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("锁定"); return; }
-    const char *args[] = {"hold", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("锁定 %s", g_app.selected_pkg);
-    run_cmd(desc, args, 2);
-    g_free(desc);
-}
-static void on_unhold(GtkButton *b, gpointer d) {
-    (void)b; (void)d;
-    if (!g_app.selected_pkg) { require_selection("解锁"); return; }
-    const char *args[] = {"unhold", g_app.selected_pkg};
-    gchar *desc = g_strdup_printf("解锁 %s", g_app.selected_pkg);
+    if (!g_app.detail_pkg) { require_selection("卸载"); return; }
+    const char *args[] = {"remove", g_app.detail_pkg};
+    gchar *desc = g_strdup_printf("卸载 %s", g_app.detail_pkg);
     run_cmd(desc, args, 2);
     g_free(desc);
 }
@@ -591,7 +609,6 @@ static void on_upgrade(GtkButton *b, gpointer d) {
 }
 static void on_upgrade_dpm(GtkButton *b, gpointer d) {
     (void)b; (void)d;
-    /* 从 GitHub Release 自更新 dpm 本体；完成后会随其它任务一起重载包列表 */
     const char *args[] = {"upgrade-dpm"};
     run_cmd("升级 dpm 自身", args, 1);
 }
@@ -635,20 +652,40 @@ static void on_clear_log(GtkButton *b, gpointer d) {
     gtk_text_buffer_set_text(g_app.log_buffer, "", 0);
 }
 
+/* 安装本地软件包：文件选择器 */
+static void on_install_local(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    GtkWidget *dialog = gtk_file_chooser_dialog_new("选择本地软件包 (.deb)",
+        GTK_WINDOW(g_app.window), GTK_FILE_CHOOSER_ACTION_OPEN,
+        "_取消", GTK_RESPONSE_CANCEL, "_打开", GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "Debian 软件包 (*.deb)");
+    gtk_file_filter_add_pattern(filter, "*.deb");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
+    GtkFileFilter *all = gtk_file_filter_new();
+    gtk_file_filter_set_name(all, "所有文件");
+    gtk_file_filter_add_pattern(all, "*");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), all);
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+        if (path) { open_local_package(path); g_free(path); }
+    }
+    gtk_widget_destroy(dialog);
+}
+
 /* ============ 软件源页 ============ */
 static void refresh_sources(void) {
     GtkTextBuffer *buf = g_app.sources_buffer;
     StrVec lines; sv_init(&lines);
     size_t sc;
     RepositorySource *sources = read_sources(&sc);
-    if (sc == 0) {
+    if (sc == 0)
         sv_push(&lines, "（未配置软件源 — 点击「初始化源」自动配置）");
-    }
     for (size_t i = 0; i < sc; i++) {
         char *line;
-        if (sources[i].is_flat) {
+        if (sources[i].is_flat)
             line = g_strdup_printf("deb %s %s\n", sources[i].uri, sources[i].suite);
-        } else {
+        else {
             char *comps = sv_join(&sources[i].components, " ");
             line = g_strdup_printf("deb %s %s %s\n", sources[i].uri, sources[i].suite, comps);
             g_free(comps);
@@ -661,29 +698,74 @@ static void refresh_sources(void) {
     free_sources(sources, sc);
 }
 
-/* ============ 构建界面 ============ */
-static GtkWidget *build_packages_tab(void) {
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+/* ============ 构建各页面 ============ */
+static GtkWidget *build_detail_panel(void) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_style_context_add_class(gtk_widget_get_style_context(box), "detail");
+    gtk_widget_set_size_request(box, 320, -1);
 
-    /* 工具栏 */
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    g_app.detail_icon = gtk_image_new_from_icon_name("application-x-deb", GTK_ICON_SIZE_DIALOG);
+    gtk_box_pack_start(GTK_BOX(head), g_app.detail_icon, FALSE, FALSE, 0);
+    GtkWidget *headv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    g_app.detail_name = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_name), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_name), "detail-title");
+    gtk_box_pack_start(GTK_BOX(headv), g_app.detail_name, FALSE, FALSE, 0);
+    g_app.detail_ver = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_ver), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_ver), "pkg-ver");
+    gtk_box_pack_start(GTK_BOX(headv), g_app.detail_ver, FALSE, FALSE, 0);
+    g_app.detail_status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_status), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_status), "badge");
+    gtk_box_pack_start(GTK_BOX(headv), g_app.detail_status, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(head), headv, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), head, FALSE, FALSE, 0);
+
+    g_app.detail_desc = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_desc), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(g_app.detail_desc), TRUE);
+    gtk_label_set_lines(GTK_LABEL(g_app.detail_desc), 6);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_desc), "detail-body");
+    gtk_box_pack_start(GTK_BOX(box), g_app.detail_desc, FALSE, FALSE, 0);
+
+    g_app.detail_deps = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_deps), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(g_app.detail_deps), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_deps), "detail-body");
+    gtk_box_pack_start(GTK_BOX(box), g_app.detail_deps, FALSE, FALSE, 0);
+
+    g_app.detail_size = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_size), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_size), "pkg-ver");
+    gtk_box_pack_start(GTK_BOX(box), g_app.detail_size, FALSE, FALSE, 0);
+
+    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    g_app.detail_install = gtk_button_new_with_label("安装");
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_install), "suggested-action");
+    g_signal_connect(g_app.detail_install, "clicked", G_CALLBACK(on_detail_install), NULL);
+    gtk_box_pack_start(GTK_BOX(actions), g_app.detail_install, TRUE, TRUE, 0);
+    g_app.detail_remove = gtk_button_new_with_label("卸载");
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_remove), "destructive-action");
+    g_signal_connect(g_app.detail_remove, "clicked", G_CALLBACK(on_detail_remove), NULL);
+    gtk_box_pack_start(GTK_BOX(actions), g_app.detail_remove, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), actions, FALSE, FALSE, 0);
+
+    g_app.detail_panel = box;
+    return box;
+}
+
+static GtkWidget *build_software_page(void) {
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+    /* 页内工具栏：升级/修复/升级dpm */
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(toolbar), "toolbar");
-    gtk_widget_set_margin_start(toolbar, 10);
-    gtk_widget_set_margin_end(toolbar, 10);
-    gtk_widget_set_margin_top(toolbar, 8);
-    gtk_widget_set_margin_bottom(toolbar, 8);
-
     struct { const char *label; GCallback cb; const char *cls; } btns[] = {
-        {"安装", G_CALLBACK(on_install), "suggested-action"},
-        {"卸载", G_CALLBACK(on_remove), "destructive-action"},
-        {"彻底清除", G_CALLBACK(on_purge), "destructive-action"},
-        {"重装", G_CALLBACK(on_reinstall), "flat"},
-        {"下载", G_CALLBACK(on_download), "flat"},
-        {"锁定", G_CALLBACK(on_hold), "flat"},
-        {"解锁", G_CALLBACK(on_unhold), "flat"},
         {"升级全部", G_CALLBACK(on_upgrade), "suggested-action"},
-        {"升级 dpm 自身", G_CALLBACK(on_upgrade_dpm), "flat"},
         {"修复依赖", G_CALLBACK(on_fix), "flat"},
+        {"升级 dpm 自身", G_CALLBACK(on_upgrade_dpm), "flat"},
     };
     for (size_t i = 0; i < sizeof(btns)/sizeof(btns[0]); i++) {
         GtkWidget *btn = gtk_button_new_with_label(btns[i].label);
@@ -691,30 +773,29 @@ static GtkWidget *build_packages_tab(void) {
         g_signal_connect(btn, "clicked", btns[i].cb, NULL);
         gtk_box_pack_start(GTK_BOX(toolbar), btn, FALSE, FALSE, 0);
     }
-    gtk_box_pack_start(GTK_BOX(vbox), toolbar, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(root), toolbar, FALSE, FALSE, 0);
 
-    /* 卡片网格 */
+    /* 主体：左卡片网格 + 右详情面板 */
+    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     g_app.flow = gtk_flow_box_new();
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(g_app.flow), GTK_SELECTION_SINGLE);
-    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(g_app.flow), 4);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(g_app.flow), 3);
     gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(g_app.flow), 1);
-    g_signal_connect(g_app.flow, "selected-children-changed", G_CALLBACK(on_flow_selection), NULL);
     gtk_container_add(GTK_CONTAINER(scroll), g_app.flow);
-    gtk_box_pack_start(GTK_BOX(vbox), scroll, TRUE, TRUE, 0);
-    return vbox;
+    gtk_paned_pack1(GTK_PANED(paned), scroll, TRUE, FALSE);
+    GtkWidget *detail = build_detail_panel();
+    gtk_paned_pack2(GTK_PANED(paned), detail, FALSE, TRUE);
+    gtk_widget_set_visible(detail, FALSE);  /* 默认隐藏，选中包后显示 */
+    gtk_box_pack_start(GTK_BOX(root), paned, TRUE, TRUE, 0);
+    return root;
 }
 
-static GtkWidget *build_sources_tab(void) {
+static GtkWidget *build_sources_page(void) {
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(toolbar), "toolbar");
-    gtk_widget_set_margin_start(toolbar, 10);
-    gtk_widget_set_margin_end(toolbar, 10);
-    gtk_widget_set_margin_top(toolbar, 8);
-    gtk_widget_set_margin_bottom(toolbar, 8);
-
     struct { const char *label; GCallback cb; const char *cls; } btns[] = {
         {"更新索引", G_CALLBACK(on_update_idx), "suggested-action"},
         {"初始化源", G_CALLBACK(on_init_sources), "flat"},
@@ -742,7 +823,7 @@ static GtkWidget *build_sources_tab(void) {
     return vbox;
 }
 
-static GtkWidget *build_tasks_tab(void) {
+static GtkWidget *build_tasks_page(void) {
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_margin_start(vbox, 10);
     gtk_widget_set_margin_end(vbox, 10);
@@ -783,9 +864,49 @@ static GtkWidget *build_tasks_tab(void) {
     return vbox;
 }
 
+/* 左侧导航点击 */
+static void on_nav_activated(GtkListBox *box, GtkListBoxRow *row, gpointer d) {
+    (void)box; (void)d;
+    const char *page = g_object_get_data(G_OBJECT(row), "page");
+    if (!page) return;
+    if (!strcmp(page, "sources")) {
+        refresh_sources();
+        gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "sources");
+    } else if (!strcmp(page, "tasks")) {
+        gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "tasks");
+    } else {
+        g_free(g_app.category);
+        g_app.category = g_strdup(page);  /* software | installed | upgradable */
+        gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "software");
+        const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
+        refresh_packages(text && *text ? text : NULL);
+    }
+}
+
+static GtkWidget *make_nav_row(const char *label, const char *icon, const char *page) {
+    GtkWidget *row = gtk_list_box_row_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_pack_start(GTK_BOX(box), gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON), FALSE, FALSE, 0);
+    GtkWidget *l = gtk_label_new(label);
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(row), box);
+    g_object_set_data_full(G_OBJECT(row), "page", g_strdup(page), g_free);
+    return row;
+}
+
 static void on_destroy(GtkWidget *w, gpointer d) {
     (void)w; (void)d;
     gtk_main_quit();
+}
+
+/* 从 argv 中找出 .deb 路径（双击打开时由 desktop 传入） */
+static char *find_deb_arg(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (g_str_has_suffix(argv[i], ".deb") && g_file_test(argv[i], G_FILE_TEST_IS_REGULAR))
+            return g_strdup(argv[i]);
+    }
+    return NULL;
 }
 
 int dpm_gui_main(int argc, char **argv) {
@@ -794,10 +915,8 @@ int dpm_gui_main(int argc, char **argv) {
     g_mutex_init(&g_app.task_lock);
     g_app.tasks = g_ptr_array_new();
 
-    /* CSS 主题：商店皮肤完整覆盖；系统模式（Breeze 等）只做布局微调 */
     gboolean store_skin = use_store_skin(argc, argv);
     if (!store_skin && !getenv("GTK_THEME")) {
-        /* 主题依赖保证 Breeze 已安装：主动启用，任何桌面下开箱即 Breeze 外观 */
         const char *pick = g_file_test("/usr/share/themes/Breeze", G_FILE_TEST_IS_DIR)
                            ? "Breeze" : NULL;
         if (pick) {
@@ -810,39 +929,65 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
         GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    /* 窗口：Firefox 式 CSD —— 标题栏 + 最小化/最大化/关闭全部自绘在窗口内部，
-     * 不依赖窗口管理器装饰；按钮由 GTK 主题渲染（Breeze 主题是依赖，保证可用） */
     g_app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(g_app.window), "dpm 软件商店");
-    gtk_window_set_default_size(GTK_WINDOW(g_app.window), 1000, 700);
+    gtk_window_set_default_size(GTK_WINDOW(g_app.window), 1120, 720);
+    gtk_window_set_position(GTK_WINDOW(g_app.window), GTK_WIN_POS_CENTER);
     g_signal_connect(g_app.window, "destroy", G_CALLBACK(on_destroy), NULL);
 
-    g_app.search_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(g_app.search_entry), "搜索软件包…");
-    g_signal_connect(g_app.search_entry, "activate", G_CALLBACK(on_search_activate), NULL);
-    GtkWidget *search_btn = gtk_button_new_with_label("搜索");
-    gtk_style_context_add_class(gtk_widget_get_style_context(search_btn), "suggested-action");
-    g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
-
-    /* CSD HeaderBar：标题 + 搜索框 + 窗口按钮（最小化/最大化/关闭）都在窗口内 */
+    /* ===== HeaderBar ===== */
     GtkWidget *header = gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
     gtk_header_bar_set_title(GTK_HEADER_BAR(header), "dpm 软件商店");
     gtk_header_bar_set_subtitle(GTK_HEADER_BAR(header), "Debian / Ubuntu 软件包管理");
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
-    gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), gtk_image_new_from_icon_name("system-software-install", GTK_ICON_SIZE_BUTTON));
 
-    /* 主体 */
-    GtkWidget *notebook = gtk_notebook_new();
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_packages_tab(), gtk_label_new("  软件包  "));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_sources_tab(), gtk_label_new("  软件源  "));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_tasks_tab(), gtk_label_new("  任务  "));
+    g_app.search_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_app.search_entry), "搜索软件包…");
+    gtk_entry_set_width_chars(GTK_ENTRY(g_app.search_entry), 28);
+    g_signal_connect(g_app.search_entry, "activate", G_CALLBACK(on_search_activate), NULL);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.search_entry);
+    GtkWidget *search_btn = gtk_button_new_from_icon_name("system-search", GTK_ICON_SIZE_BUTTON);
+    g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
+
+    GtkWidget *local_btn = gtk_button_new_with_label("安装本地软件包");
+    gtk_style_context_add_class(gtk_widget_get_style_context(local_btn), "suggested-action");
+    g_signal_connect(local_btn, "clicked", G_CALLBACK(on_install_local), NULL);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), local_btn);
+    gtk_window_set_titlebar(GTK_WINDOW(g_app.window), header);
+    g_app.header = header;
+
+    /* ===== 主体：左侧导航 + 右侧内容栈 ===== */
+    GtkWidget *mainpaned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_paned_set_position(GTK_PANED(mainpaned), 190);
+
+    GtkWidget *navscroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(navscroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    g_app.nav_list = gtk_list_box_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.nav_list), "nav");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(g_app.nav_list), GTK_SELECTION_SINGLE);
+    g_signal_connect(g_app.nav_list, "row-activated", G_CALLBACK(on_nav_activated), NULL);
+    GtkWidget *r0 = make_nav_row("全部软件", "system-software-install", "software");
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), r0);
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("已安装", "applications-games", "installed"));
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("可升级", "software-update-available", "upgradable"));
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("软件源", "network-workgroup", "sources"));
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("任务", "system-run", "tasks"));
+    gtk_list_box_select_row(GTK_LIST_BOX(g_app.nav_list), GTK_LIST_BOX_ROW(r0));
+    gtk_container_add(GTK_CONTAINER(navscroll), g_app.nav_list);
+    gtk_paned_pack1(GTK_PANED(mainpaned), navscroll, FALSE, TRUE);
+
+    g_app.stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(g_app.stack), GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
+    gtk_stack_add_named(GTK_STACK(g_app.stack), build_software_page(), "software");
+    gtk_stack_add_named(GTK_STACK(g_app.stack), build_sources_page(), "sources");
+    gtk_stack_add_named(GTK_STACK(g_app.stack), build_tasks_page(), "tasks");
+    gtk_paned_pack2(GTK_PANED(mainpaned), g_app.stack, TRUE, FALSE);
 
     GtkWidget *mainbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_box_pack_start(GTK_BOX(mainbox), notebook, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(mainbox), mainpaned, TRUE, TRUE, 0);
 
-    /* 总进度条 */
     g_app.progress_bar = gtk_progress_bar_new();
     gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(g_app.progress_bar), TRUE);
     gtk_progress_bar_set_text(GTK_PROGRESS_BAR(g_app.progress_bar), "就绪");
@@ -858,9 +1003,18 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(g_app.window), mainbox);
 
     gtk_widget_show_all(g_app.window);
-    append_log("dpm 软件商店已启动。\n提示：点击卡片选择软件包，用上方按钮执行操作。\n");
+    gtk_widget_set_visible(g_app.detail_panel, FALSE);
+    append_log("dpm 软件商店已启动。\n提示：点击卡片查看详情，或用顶部「安装本地软件包」安装 .deb。\n");
+    g_app.category = g_strdup("software");
     refresh_packages(NULL);
     refresh_sources();
+
+    /* 双击 .deb 打开：解析路径并在详情面板展示 */
+    char *deb = find_deb_arg(argc, argv);
+    if (deb) {
+        open_local_package(deb);
+        g_free(deb);
+    }
 
     gtk_main();
     return 0;
