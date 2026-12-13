@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background: linear-gradient(135deg, #1a1b2e 0%, #0d0e18 100%);
+    font-family: 'DejaVu Sans Mono', 'Noto Sans CJK SC', 'Noto Sans Mono', monospace;
+    padding: 36px;
+    min-width: 940px;
+  }
+  .title {
+    color:#cdd6f4; font-size:15px; margin: 0 0 16px 4px; letter-spacing:.3px;
+  }
+  .title b { color:#89b4fa; font-weight:600; }
+  .term {
+    background:#11131f;
+    border:1px solid #313244;
+    border-radius:12px;
+    overflow:hidden;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55);
+  }
+  .bar {
+    background:#1e2030;
+    padding:11px 16px;
+    display:flex; align-items:center; gap:8px;
+    border-bottom:1px solid #313244;
+  }
+  .dot { width:12px; height:12px; border-radius:50%; }
+  .r{background:#f38ba8}.y{background:#f9e2af}.g{background:#a6e3a1}
+  .bar .name { color:#9399b2; font-size:13px; margin-left:12px; }
+  .body { padding:20px 22px 26px; font-size:15px; line-height:1.95; color:#cdd6f4; }
+  .prompt { color:#a6e3a1; }
+  .cmd { color:#cdd6f4; font-weight:600; }
+  .cnt { color:#f9e2af; }
+  .pkg { color:#cdd6f4; }
+  .fill { color:#a6e3a1; }
+  .empty { color:#45475a; }
+  .pct { color:#f9e2af; }
+  .tm { color:#89b4fa; }
+  .sp { color:#94e2d5; }
+  .act { color:#cba6f7; }
+  .sep { height:14px; }
+  .note {
+    margin-top:18px; padding:12px 16px; font-size:13px; color:#9399b2;
+    background:#181a2a; border-left:3px solid #a6e3a1; border-radius:4px;
+  }
+  .note em { color:#a6e3a1; font-style:normal; }
+</style>
+</head>
+<body>
+  <div class="title">dpm <b>v0.3.2</b> — 下载进度条：批次计数 + 进度条 + 百分比 + 时间 + 速度</div>
+  <div class="term">
+    <div class="bar">
+      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+      <span class="name">zizhao@debian13: ~</span>
+    </div>
+    <div class="body">
+      <span class="prompt">$</span> <span class="cmd">sudo dpm install elisa</span><br>
+      <span class="cnt">[1/4]</span> <span class="pkg">elisa</span> <span class="fill">[####################]</span> <span class="pct">100%</span> <span class="tm">用时 2s</span> <span class="sp">3.4 MB/s</span><br>
+      <span class="cnt">[2/4]</span> <span class="pkg">libqt5svg5</span> <span class="fill">[####################]</span> <span class="pct">100%</span> <span class="tm">用时 1s</span> <span class="sp">1.2 MB/s</span><br>
+      <span class="cnt">[3/4]</span> <span class="pkg">kquickcharts</span> <span class="fill">[###########</span><span class="empty">---------]</span> <span class="pct"> 55%</span> <span class="tm">剩余 3s</span> <span class="sp">890 KB/s</span><br>
+      <span class="cnt">[4/4]</span> <span class="pkg">kirigami-addons</span> <span class="fill">[####################]</span> <span class="pct">100%</span> <span class="tm">用时 1s</span> <span class="sp">2.1 MB/s</span>
+      <div class="sep"></div>
+      <span class="act">安装</span> <span class="fill">[##############</span><span class="empty">------]</span> <span class="pct"> 70%</span> <span class="pkg">kquickcharts</span>
+      <div class="note">同一行 <em>\r</em> 原地刷新、每 0.25s 且百分比推进时才重绘 → 不刷屏；管道 / 重定向 / GUI 捕获下<em>完全静默</em>（GUI 走独立进度协议）。</div>
+    </div>
+  </div>
+</body>
+</html>

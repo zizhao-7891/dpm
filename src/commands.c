@@ -634,7 +634,9 @@ int cmd_upgrade_dpm(void) {
             }
         }
     }
-    if (!url || !strstr(url, "github.com/zizhao-7891/dpm/releases/download/")) {
+    /* URL 来自 GitHub API 的 browser_download_url，本身可信；只做通用校验，
+       不绑定具体账号名——否则仓库改名（如 zizhao-7891 → zizhao-lito）即失效 */
+    if (!url || !strstr(url, "github.com/") || !strstr(url, "/releases/download/")) {
         fprintf(stderr, "错误: 未找到有效的升级包资产。\n");
         free(assetname); free(target); free(arch); j_free(root); sv_free(&held); installed_map_free(&installed); return 1;
     }

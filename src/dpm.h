@@ -1,5 +1,5 @@
 /*
- * dpm.h - Debian Package Manager (C port of zizhao-7891/dpm)
+ * dpm.h - Debian Package Manager (C port of zizhao-lito/dpm)
  *
  * 公共头文件：数据结构定义、常量、函数声明。
  * 原项目为 C#/.NET 8；本移植采用 C11 + libcurl + OpenSSL + GTK3。
@@ -24,8 +24,11 @@
 #define AUTO_INSTALLED_FILE DPM_STATE_DIR "/auto-installed"
 #define HELD_FILE           DPM_STATE_DIR "/held-packages"
 #define LOCK_FILE           "/run/lock/dpm.lock"
-#define GITHUB_REPO         "zizhao-7891/dpm"
-#define LATEST_RELEASE_API  "https://api.github.com/repos/" GITHUB_REPO "/releases/latest"
+#define GITHUB_REPO         "zizhao-lito/dpm"
+/* 用仓库数字 ID 查询最新 Release：仓库改名时 owner/repo 路径会变（旧路径 301），
+   而数字 ID 永久不变，彻底避免自升级因改名失效。 */
+#define GITHUB_REPO_ID      "1431704303"
+#define LATEST_RELEASE_API  "https://api.github.com/repositories/" GITHUB_REPO_ID "/releases/latest"
 #define GITHUB_PROXY        "https://gh-proxy.org/"
 #define MIRROR_BENCH_BYTES  (512 * 1024)
 

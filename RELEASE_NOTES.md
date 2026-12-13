@@ -1,3 +1,11 @@
+# dpm v0.3.3 — 修复仓库改名后 upgrade-dpm 失效
+
+- **修复自升级失效**：GitHub 账号从 `zizhao-7891` 改名为 `zizhao-lito` 后，`upgrade-dpm` 因 URL 校验写死旧账号名而报「未找到有效的升级包资产」。现改为：
+  - 最新 Release 查询改用**仓库数字 ID** 端点 `api.github.com/repositories/1431704303/releases/latest`，仓库再怎么改名都不会失效；
+  - 资产 URL 校验去掉硬编码账号名，只校验 GitHub releases 下载路径（URL 来自官方 API，本身可信）。
+
+---
+
 # dpm v0.3.2 — 下载进度加批次计数 + 防刷屏
 
 - **下载进度条加批次计数**：下载包时显示 `[i/n] 包名 [进度条] 百分比 时间 速度`，例如 `[3/12] htop [####--------] 33% 剩余 8s 1.2 MB/s`，完成态显示 `用时 Xs` 与平均速度。批次计数沿用安装/卸载的 `[i/n]` 格式
