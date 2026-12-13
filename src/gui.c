@@ -347,15 +347,17 @@ static void task_enqueue(const char *desc, char **argv, int argc) {
     g_mutex_unlock(&g_app.task_lock);
 }
 
-/* 便捷封装：以 -y 前缀执行 dpm 子命令；--progress 走 argv（pkexec 会清洗环境变量） */
+/* 便捷封装：以 -y 前缀执行 dpm 子命令；--progress 走 argv（pkexec 会清洗环境变量）；
+   --from-gui 标记让 CLI 入口知道这是 GUI 派生任务、允许 pkexec 提权（纯终端则要求 sudo） */
 static void run_cmd(const char *desc, const char *const *args, int argc) {
-    char **argv = g_new0(char *, argc + 4);
+    char **argv = g_new0(char *, argc + 5);
     argv[0] = g_strdup("/proc/self/exe");
     argv[1] = g_strdup("-y");
     argv[2] = g_strdup("--progress");
-    for (int i = 0; i < argc; i++) argv[3 + i] = g_strdup(args[i]);
-    task_enqueue(desc, argv, argc + 3);
-    for (int i = 0; i < argc + 3; i++) g_free(argv[i]);
+    argv[3] = g_strdup("--from-gui");
+    for (int i = 0; i < argc; i++) argv[4 + i] = g_strdup(args[i]);
+    task_enqueue(desc, argv, argc + 4);
+    for (int i = 0; i < argc + 4; i++) g_free(argv[i]);
     g_free(argv);
 }
 

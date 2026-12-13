@@ -20,10 +20,12 @@ Build dependencies: `gcc`, `make`, `libcurl4-openssl-dev`, `libssl-dev`,
 `libgtk-3-dev` (for the GUI). Runtime dependencies: `libcurl`, `libcrypto`,
 `dpkg`, `gpgv`, plus optional GTK3.
 
-Launch the graphical interface (requires X11/Wayland and root):
+Launch the graphical interface (requires X11/Wayland). Run it as a normal user —
+GUI operations elevate per-task via `pkexec` (PolicyKit), showing a standard
+authorization dialog once per ~5-minute window:
 
 ```sh
-sudo dpm gui
+dpm gui
 ```
 
 The GUI provides three tabs:
@@ -142,9 +144,11 @@ at `/usr/share/doc/dpm/examples/tuna.list`; it does not enable any repository
 source by default. Configure your own `.list` file in
 `/etc/dpm/sources.list.d/` before running repository operations. At runtime,
 `dpkg`, `gpgv`, `xz-utils`, `gzip`, `bzip2`, `zstd`, and `lz4` are Debian package
-dependencies. Every
-invocation requires effective UID 0. `dpm` never invokes `sudo`, `su`, `pkexec`,
-or PolicyKit and does not attempt to elevate privileges.
+dependencies. Privileged CLI commands require effective UID 0: run them with
+`sudo` (e.g. `sudo dpm install foo`). From a terminal, `dpm` never auto-elevates;
+read-only commands (`search`, `check`, ...) work as a normal user. The GTK GUI,
+when launched as a normal user, elevates each privileged operation through
+`pkexec` via the `com.github.zizhao-7891.dpm.run` PolicyKit action.
 Operational commands take an exclusive `/run/lock/dpm.lock` lock so concurrent
 dpm processes cannot race on package indexes, caches, or package operations. The
 kernel releases the lock automatically when the process exits.
