@@ -98,7 +98,7 @@ static char *fetch_release(const char *dist_uri, const StrVec *keyrings, const c
     char *release_text = NULL;
     long status = 0;
     char *inurl = dpm_strcat2(dist_uri, "InRelease");
-    if (dpm_http_download(inurl, inrelease_path, &status, -1, -1, NULL) == 0 && status == 200) {
+    if (dpm_http_download(inurl, inrelease_path, &status, -1, -1, NULL, NULL) == 0 && status == 200) {
         if (!verify_signature(inrelease_path, NULL, keyrings, release_path)) {
             fprintf(stderr, "错误: 仓库 Release 签名验证失败: %s\n", inurl);
         } else {
@@ -107,8 +107,8 @@ static char *fetch_release(const char *dist_uri, const StrVec *keyrings, const c
     } else {
         char *relurl = dpm_strcat2(dist_uri, "Release");
         char *sigurl = dpm_strcat2(dist_uri, "Release.gpg");
-        if (dpm_http_download(relurl, release_path, &status, -1, -1, NULL) != 0 || status != 200 ||
-            dpm_http_download(sigurl, sig_path, &status, -1, -1, NULL) != 0 || status != 200) {
+        if (dpm_http_download(relurl, release_path, &status, -1, -1, NULL, NULL) != 0 || status != 200 ||
+            dpm_http_download(sigurl, sig_path, &status, -1, -1, NULL, NULL) != 0 || status != 200) {
             fprintf(stderr, "错误: 无法下载仓库元数据: %s\n", dist_uri);
         } else if (!verify_signature(sig_path, release_path, keyrings, NULL)) {
             fprintf(stderr, "错误: 仓库 Release 签名验证失败: %s\n", dist_uri);
@@ -283,7 +283,7 @@ static int update_one_index(const RepositorySource *src, const char *component,
     /* 下载索引 */
     char *url = dpm_strcat2(dist_uri, relpath);
     char *dl = dpm_path_join(workdir, "Packages.download");
-    if (dpm_http_download(url, dl, NULL, -1, -1, NULL) != 0) {
+    if (dpm_http_download(url, dl, NULL, -1, -1, NULL, NULL) != 0) {
         fprintf(stderr, "错误: 无法下载包索引 %s\n", url);
         free(url); free(dl); free(dest); free(sourcefile); free(metafile); free(relpath);
         sm_free(&sha); free(release_text); dpm_rmtree(workdir); free(workdir); free(dist_uri);
@@ -486,7 +486,7 @@ static void test_mirror(MirrorResult *res, const RepositorySource *src, const ch
     struct timespec start, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
     long status = 0;
-    int rc = dpm_http_download(url, path, &status, 0, MIRROR_BENCH_BYTES - 1, NULL);
+    int rc = dpm_http_download(url, path, &status, 0, MIRROR_BENCH_BYTES - 1, NULL, NULL);
     clock_gettime(CLOCK_MONOTONIC, &end);
     if (rc == 0 && (status == 200 || status == 206)) {
         struct stat st;

@@ -852,6 +852,15 @@ bool dpm_progress_enabled(void) {
     return v && *v && strcmp(v, "0") != 0;
 }
 
+void dpm_render_bar(int pct, char *buf, size_t bufsz) {
+    const int width = 20;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int filled = pct * width / 100;
+    for (int i = 0; i < width && (size_t)i + 1 < bufsz; i++) buf[i] = i < filled ? '#' : '-';
+    buf[width < (int)bufsz - 1 ? width : (int)bufsz - 1] = '\0';
+}
+
 void verbose_log(const char *fmt, ...) {
     if (!g_ctx.verbose) return;
     va_list ap;

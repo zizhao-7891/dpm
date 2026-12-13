@@ -120,7 +120,8 @@ void proc_result_free(ProcResult *r);
 /* 下载到文件；返回 0 成功，-1 失败；http_status 输出 HTTP 码（可为 NULL）。
    range_start>=0 时使用 Range 请求。 */
 int dpm_http_download(const char *url, const char *out_path, long *http_status,
-                      long range_start, long range_end, const char *user_agent);
+                      long range_start, long range_end, const char *user_agent,
+                      const char *display_label);  /* display_label: 进度条显示名，NULL 时从 URL 提取 */
 /* 下载到内存；返回 malloc 的缓冲区（需 free），len 输出长度 */
 char *dpm_http_get(const char *url, size_t *out_len, const char *user_agent);
 /* 快速探测 URL 可达性（HEAD）；返回 HTTP 状态码，不可达 -1 */
@@ -253,6 +254,8 @@ void verbose_log(const char *fmt, ...);
 /* #dpm-progress 机器可读进度协议：仅在 DPM_PROGRESS=1（GUI 子进程）时输出，
    普通 CLI 终端下不输出，避免刷屏 */
 bool dpm_progress_enabled(void);
+/* 渲染 20 格进度条到 buf（至少需 21 字节）：[####------]，pct 裁剪到 0-100 */
+void dpm_render_bar(int pct, char *buf, size_t bufsz);
 bool confirm_action(const char *prompt);
 /* 判断子命令是否需要 root：只读命令（search/check 等）允许普通用户直接运行，
    其余命令由 CLI/GUI 通过 pkexec 自动提权 */

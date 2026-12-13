@@ -31,24 +31,28 @@ static double prog_now(void) {
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-/* 人类可读下载进度条：[###---] 45% 1.2 MB/s —— \r 原地刷新 */
-/* force_complete: 收尾时强制 100%，但速度仍用真实字节算 */
+/* 人类可读下载进度条：包名 [###---] 45% 剩余 8s —— \r 原地刷新。
+   label 是包名；末段显示预计剩余时间（ETA），而非速度。 */
+/* force_complete: 收尾时强制 100% 并显示"完成" */
 static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dlnow, bool force_complete) {
     int pct = force_complete ? 100 : (dltotal > 0 ? (int)(dlnow * 100 / dltotal) : 0);
     if (pct > 100) pct = 100;
-    const int width = 20;
-    int filled = pct * width / 100;
-    char bar[21];
-    for (int i = 0; i < width; i++) bar[i] = i < filled ? '#' : '-';
-    bar[width] = '\0';
+    char bar[32];
+    dpm_render_bar(pct, bar, sizeof(bar));
     double elapsed = prog_now() - pc->started;
     double speed = elapsed > 0 ? (double)dlnow / elapsed : 0;
-    char sp[32];
-    if (speed >= 1024 * 1024)
-        snprintf(sp, sizeof(sp), "%.2f MB/s", speed / 1024 / 1024);
-    else
-        snprintf(sp, sizeof(sp), "%.0f KB/s", speed / 1024);
-    printf("\r下载 %s [%s] %3d%% %12s\033[K", pc->label, bar, pct, sp);
+    char eta[32];
+    if (force_complete) {
+        snprintf(eta, sizeof(eta), "完成");
+    } else if (speed > 0 && dltotal > dlnow) {
+        long rem = (long)((double)(dltotal - dlnow) / speed);
+        if (rem >= 3600)      snprintf(eta, sizeof(eta), "%ldh%02ldm%02lds", rem / 3600, (rem % 3600) / 60, rem % 60);
+        else if (rem >= 60)   snprintf(eta, sizeof(eta), "%ldm%02lds", rem / 60, rem % 60);
+        else                  snprintf(eta, sizeof(eta), "%lds", rem);
+    } else {
+        snprintf(eta, sizeof(eta), "计算中");
+    }
+    printf("\r%s [%s] %3d%% 剩余 %s\033[K", pc->label, bar, pct, eta);
     fflush(stdout);
 }
 
@@ -100,7 +104,7 @@ static CURL *new_handle(const char *ua) {
 }
 
 int dpm_http_download(const char *url, const char *out_path, long *http_status,
-                      long range_start, long range_end, const char *ua) {
+                      long range_start, long range_end, const char *ua, const char *display_label) {
     CURL *curl = new_handle(ua);
     if (!curl) return -1;
     FILE *f = fopen(out_path, "wb");
@@ -111,10 +115,20 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     /* 进度输出：GUI 解析 #dpm-progress 行；CLI 仅对 .deb 包显示人类可读进度条，
        索引（InRelease/Packages）保持静默，避免与"正在更新索引"总进度条重复刷屏 */
-    const char *label = strrchr(url, '/');
-    label = label ? label + 1 : url;
-    bool is_package = dpm_endswith(label, ".deb");
-    ProgCtx pctx = { .label = label, .last_out = 0, .started = prog_now(),
+    const char *basename = strrchr(url, '/');
+    basename = basename ? basename + 1 : url;
+    bool is_package = dpm_endswith(basename, ".deb");
+    /* 显示用标签：优先用调用方给的包名（如 htop），否则从 URL 提取并去 .deb。
+       非包下载（索引）不显示人类可读进度条。 */
+    char label_buf[256];
+    if (display_label && *display_label) {
+        snprintf(label_buf, sizeof(label_buf), "%s", display_label);
+    } else {
+        snprintf(label_buf, sizeof(label_buf), "%s", basename);
+        size_t dl = strlen(label_buf);
+        if (dl > 4 && dpm_endswith(label_buf, ".deb")) label_buf[dl - 4] = '\0';
+    }
+    ProgCtx pctx = { .label = label_buf, .last_out = 0, .started = prog_now(),
                      .human = is_package && !dpm_progress_enabled(), .finished = false };
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);

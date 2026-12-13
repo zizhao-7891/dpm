@@ -286,7 +286,7 @@ static char *download_one(Package *p) {
     char *uuid = dpm_uuid_hex();
     char *part = malloc(strlen(dest) + strlen(uuid) + 16);
     sprintf(part, "%s.%s.part", dest, uuid);
-    if (dpm_http_download(url, part, NULL, -1, -1, NULL) != 0) {
+    if (dpm_http_download(url, part, NULL, -1, -1, NULL, p->name) != 0) {
         free(part); free(url); free(uuid); free(dest); return NULL;
     }
     if (p->sha256 && *p->sha256 && !dpm_file_has_hash(part, p->sha256)) {
@@ -316,10 +316,8 @@ StrVec download_packages(Package *pkgs, size_t count) {
             return result;
         }
         sv_push_owned(&result, path);
-        if (dpm_progress_enabled())
-            printf("已下载: %s\n", path);
-        else
-            printf("[%zu/%zu] 已下载: %s\n", i + 1, count, path);
+        /* 下载进度条（http 层）已显示"下载 xxx [bar] 100% 完成"并换行，
+           这里不再重复打印"已下载"路径——避免冗余刷屏。 */
     }
     if (dpm_progress_enabled()) {
         fprintf(stderr, "#dpm-progress download 100 [%zu/%zu] 完成\n", count, count);

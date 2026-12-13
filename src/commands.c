@@ -50,13 +50,16 @@ static int execute_install(Package *plan, size_t pc, const char *action, const I
     StrVec sysmanaged = get_system_managed_names();
     int rc = 0;
     for (size_t i = 0; i < pc; i++) {
-        /* 安装阶段进度：GUI 走协议行，CLI 输出人类可读进度 */
-        int pct = (int)(i * 100 / (pc ? pc : 1));
+        /* 安装阶段进度：GUI 走协议行，CLI 输出人类可读进度。
+           用 (i+1) 让最后一个包也能显示 100%，避免停在 0% 看着像卡住 */
+        int pct = (int)((i + 1) * 100 / (pc ? pc : 1));
         if (dpm_progress_enabled()) {
             fprintf(stderr, "#dpm-progress install %d [%zu/%zu] %s\n", pct, i + 1, pc, plan[i].name);
             fflush(stderr);
         } else {
-            printf("正在安装 [%zu/%zu] %s\n", i + 1, pc, plan[i].name);
+            char bar[32];
+            dpm_render_bar(pct, bar, sizeof(bar));
+            printf("\r安装 [%s] %3d%% %s\033[K", bar, pct, plan[i].name);
             fflush(stdout);
         }
         bool dpm_managed = false;
@@ -74,6 +77,8 @@ static int execute_install(Package *plan, size_t pc, const char *action, const I
             if (install_dpm_package(files.items[i], p) != 0) { rc = 1; break; }
         }
     }
+    /* CLI 原地刷新的安装进度条收尾换行（GUI 走协议行，无进度条） */
+    if (!dpm_progress_enabled() && pc > 0) { printf("\n"); fflush(stdout); }
     if (rc == 0) process_dpm_triggers();
     sv_free(&sysmanaged);
     sv_free(&files);
@@ -360,12 +365,14 @@ int cmd_remove(char **names, int count, bool purge, bool no_autoremove, bool for
     StrVec sysmanaged = get_system_managed_names();
     int rc = 0;
     for (size_t i = 0; i < removal.count; i++) {
-        int pct = (int)(i * 100 / (removal.count ? removal.count : 1));
+        int pct = (int)((i + 1) * 100 / (removal.count ? removal.count : 1));
         if (dpm_progress_enabled()) {
             fprintf(stderr, "#dpm-progress remove %d [%zu/%zu] %s\n", pct, i + 1, removal.count, removal.items[i]);
             fflush(stderr);
         } else {
-            printf("正在卸载 [%zu/%zu] %s\n", i + 1, removal.count, removal.items[i]);
+            char bar[32];
+            dpm_render_bar(pct, bar, sizeof(bar));
+            printf("\r卸载 [%s] %3d%% %s\033[K", bar, pct, removal.items[i]);
             fflush(stdout);
         }
         const char *name = removal.items[i];
@@ -385,6 +392,8 @@ int cmd_remove(char **names, int count, bool purge, bool no_autoremove, bool for
             }
         }
     }
+    /* CLI 原地刷新的卸载进度条收尾换行 */
+    if (!dpm_progress_enabled() && removal.count > 0) { printf("\n"); fflush(stdout); }
     /* 清理 auto-installed */
     for (size_t i = 0; i < removal.count; i++) {
         for (size_t k = 0; k < autoinst.count; k++) if (dpm_streq(autoinst.items[k], removal.items[i])) { sv_remove_at(&autoinst, k); k--; }
@@ -650,7 +659,7 @@ int cmd_upgrade_dpm(void) {
     char *uuid = dpm_uuid_hex();
     char *tmpdeb = malloc(strlen(PACKAGE_DIR) + strlen(uuid) + 40);
     sprintf(tmpdeb, "%s/dpm-upgrade-%s.deb", PACKAGE_DIR, uuid);
-    if (dpm_http_download(dlurl, tmpdeb, NULL, -1, -1, NULL) != 0 || !dpm_file_has_hash(tmpdeb, expected)) {
+    if (dpm_http_download(dlurl, tmpdeb, NULL, -1, -1, NULL, NULL) != 0 || !dpm_file_has_hash(tmpdeb, expected)) {
         fprintf(stderr, "错误: 升级包下载或校验失败。\n");
         free(tmpdeb); free(uuid); free(dlurl);
         goto cleanup_dpm;
