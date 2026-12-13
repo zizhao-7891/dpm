@@ -14,10 +14,15 @@ typedef struct {
     bool to_memory;
 } WriteCtx;
 
-/* 进度上下文：向 stderr 输出机器可解析进度行（GUI 依赖此协议） */
+/* 进度上下文：
+   - GUI 模式：向 stderr 输出机器可解析 #dpm-progress 行
+   - CLI 模式：向 stdout 输出人类可读进度条（仅包下载，索引下载不刷屏） */
 typedef struct {
     const char *label;
     double last_out;
+    double started;
+    bool human;      /* CLI 下是否显示人类可读进度条 */
+    bool finished;
 } ProgCtx;
 
 static double prog_now(void) {
@@ -26,17 +31,41 @@ static double prog_now(void) {
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+/* 人类可读下载进度条：[###---] 45% 1.2 MB/s —— \r 原地刷新 */
+/* force_complete: 收尾时强制 100%，但速度仍用真实字节算 */
+static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dlnow, bool force_complete) {
+    int pct = force_complete ? 100 : (dltotal > 0 ? (int)(dlnow * 100 / dltotal) : 0);
+    if (pct > 100) pct = 100;
+    const int width = 20;
+    int filled = pct * width / 100;
+    char bar[21];
+    for (int i = 0; i < width; i++) bar[i] = i < filled ? '#' : '-';
+    bar[width] = '\0';
+    double elapsed = prog_now() - pc->started;
+    double speed = elapsed > 0 ? (double)dlnow / elapsed : 0;
+    char sp[32];
+    if (speed >= 1024 * 1024)
+        snprintf(sp, sizeof(sp), "%.2f MB/s", speed / 1024 / 1024);
+    else
+        snprintf(sp, sizeof(sp), "%.0f KB/s", speed / 1024);
+    printf("\r下载 %s [%s] %3d%% %12s\033[K", pc->label, bar, pct, sp);
+    fflush(stdout);
+}
+
 static int xferinfo_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
                        curl_off_t ultotal, curl_off_t ulnow) {
     ProgCtx *pc = (ProgCtx *)clientp;
     (void)ultotal; (void)ulnow;
-    if (!dpm_progress_enabled()) return 0;  /* 普通 CLI 不输出进度协议行 */
     double now = prog_now();
-    if (now - pc->last_out < 0.15) return 0;  /* 无条件节流（dltotal=0 时旧条件失效会刷屏） */
+    if (now - pc->last_out < 0.1) return 0;  /* 节流：0.1s 一次 */
     pc->last_out = now;
-    int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : -1;
-    fprintf(stderr, "#dpm-progress download %d %s\n", pct, pc->label);
-    fflush(stderr);
+    if (dpm_progress_enabled()) {
+        int pct = (dltotal > 0) ? (int)(dlnow * 100 / dltotal) : -1;
+        fprintf(stderr, "#dpm-progress download %d %s\n", pct, pc->label);
+        fflush(stderr);
+    } else if (pc->human) {
+        render_human_download(pc, dltotal, dlnow, false);
+    }
     return 0;
 }
 
@@ -80,10 +109,13 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
-    /* 进度输出（GUI 解析 #dpm-progress 行） */
+    /* 进度输出：GUI 解析 #dpm-progress 行；CLI 仅对 .deb 包显示人类可读进度条，
+       索引（InRelease/Packages）保持静默，避免与"正在更新索引"总进度条重复刷屏 */
     const char *label = strrchr(url, '/');
     label = label ? label + 1 : url;
-    ProgCtx pctx = { .label = label, .last_out = 0 };
+    bool is_package = dpm_endswith(label, ".deb");
+    ProgCtx pctx = { .label = label, .last_out = 0, .started = prog_now(),
+                     .human = is_package && !dpm_progress_enabled(), .finished = false };
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &pctx);
@@ -101,6 +133,14 @@ int dpm_http_download(const char *url, const char *out_path, long *http_status,
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     if (http_status) *http_status = code;
+    /* CLI 包下载完成：画满进度条并换行，让后续"已下载:"输出另起一行 */
+    if (pctx.human && rc == CURLE_OK && code >= 200 && code < 300) {
+        curl_off_t total = 0;
+        curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &total);
+        render_human_download(&pctx, total, total, true);
+        printf("\n");
+        fflush(stdout);
+    }
     if (headers) curl_slist_free_all(headers);
     fclose(f);
     curl_easy_cleanup(curl);

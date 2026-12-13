@@ -50,11 +50,14 @@ static int execute_install(Package *plan, size_t pc, const char *action, const I
     StrVec sysmanaged = get_system_managed_names();
     int rc = 0;
     for (size_t i = 0; i < pc; i++) {
-        /* 安装阶段进度（GUI 显示"正在进行"） */
+        /* 安装阶段进度：GUI 走协议行，CLI 输出人类可读进度 */
         int pct = (int)(i * 100 / (pc ? pc : 1));
         if (dpm_progress_enabled()) {
             fprintf(stderr, "#dpm-progress install %d [%zu/%zu] %s\n", pct, i + 1, pc, plan[i].name);
             fflush(stderr);
+        } else {
+            printf("正在安装 [%zu/%zu] %s\n", i + 1, pc, plan[i].name);
+            fflush(stdout);
         }
         bool dpm_managed = false;
         const Package *p = &plan[i];
@@ -361,6 +364,9 @@ int cmd_remove(char **names, int count, bool purge, bool no_autoremove, bool for
         if (dpm_progress_enabled()) {
             fprintf(stderr, "#dpm-progress remove %d [%zu/%zu] %s\n", pct, i + 1, removal.count, removal.items[i]);
             fflush(stderr);
+        } else {
+            printf("正在卸载 [%zu/%zu] %s\n", i + 1, removal.count, removal.items[i]);
+            fflush(stdout);
         }
         const char *name = removal.items[i];
         InstalledPkg *ip = installed_get(&installed, name);

@@ -316,7 +316,10 @@ StrVec download_packages(Package *pkgs, size_t count) {
             return result;
         }
         sv_push_owned(&result, path);
-        printf("已下载: %s\n", path);
+        if (dpm_progress_enabled())
+            printf("已下载: %s\n", path);
+        else
+            printf("[%zu/%zu] 已下载: %s\n", i + 1, count, path);
     }
     if (dpm_progress_enabled()) {
         fprintf(stderr, "#dpm-progress download 100 [%zu/%zu] 完成\n", count, count);
