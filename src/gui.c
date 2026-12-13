@@ -15,6 +15,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* 前向声明：任务完成后需重载包列表（定义见下方） */
+static void refresh_packages(const char *filter);
+
 /* ============ 任务模型 ============ */
 typedef enum { TASK_WAITING = 0, TASK_RUNNING, TASK_DONE, TASK_FAILED } TaskStatus;
 
@@ -25,6 +28,7 @@ typedef struct {
     TaskStatus status;
     int progress;          /* 0-100 */
     char *detail;          /* 当前子项目 */
+    gboolean refresh_after;/* 任务成功后自动重载包列表（install/remove/upgrade/update 等） */
     /* UI 元件 */
     GtkWidget *row;
     GtkWidget *spinner;
@@ -227,7 +231,15 @@ static gboolean task_finish_idle(gpointer data) {
     /* 总进度条复位 */
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(g_app.progress_bar), 0.0);
     gtk_progress_bar_set_text(GTK_PROGRESS_BAR(g_app.progress_bar), "就绪");
-    status_msg("就绪");
+    /* 改变了索引/包状态的任务成功后，自动重载包列表——无需用户重启 GUI。
+       保留当前搜索关键字作为过滤条件。 */
+    if (t->status == TASK_DONE && t->refresh_after) {
+        const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
+        refresh_packages(text && *text ? text : NULL);
+        status_msg("包列表已自动更新");
+    } else {
+        status_msg("就绪");
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -315,8 +327,9 @@ static gpointer task_worker(gpointer data) {
 }
 
 /* 入队执行（串行，避免并发冲突） */
-static void task_enqueue(const char *desc, char **argv, int argc) {
+static void task_enqueue(const char *desc, char **argv, int argc, gboolean refresh_after) {
     GuiTask *t = task_new(desc, argv, argc);
+    t->refresh_after = refresh_after;
 
     /* 任务面板行 */
     t->row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -356,7 +369,17 @@ static void run_cmd(const char *desc, const char *const *args, int argc) {
     argv[2] = g_strdup("--progress");
     argv[3] = g_strdup("--from-gui");
     for (int i = 0; i < argc; i++) argv[4 + i] = g_strdup(args[i]);
-    task_enqueue(desc, argv, argc + 4);
+    /* 会改变索引/已装状态的子命令，完成后自动重载包列表 */
+    gboolean refresh = FALSE;
+    if (argc > 0) {
+        const char *c = args[0];
+        if (!strcmp(c, "update") || !strcmp(c, "install") || !strcmp(c, "remove") ||
+            !strcmp(c, "uninstall") || !strcmp(c, "purge") || !strcmp(c, "reinstall") ||
+            !strcmp(c, "upgrade") || !strcmp(c, "fix-broken") || !strcmp(c, "upgrade-dpm") ||
+            !strcmp(c, "init-sources") || !strcmp(c, "hold") || !strcmp(c, "unhold"))
+            refresh = TRUE;
+    }
+    task_enqueue(desc, argv, argc + 4, refresh);
     for (int i = 0; i < argc + 4; i++) g_free(argv[i]);
     g_free(argv);
 }
@@ -566,6 +589,12 @@ static void on_upgrade(GtkButton *b, gpointer d) {
     const char *args[] = {"upgrade"};
     run_cmd("升级全部软件包", args, 1);
 }
+static void on_upgrade_dpm(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    /* 从 GitHub Release 自更新 dpm 本体；完成后会随其它任务一起重载包列表 */
+    const char *args[] = {"upgrade-dpm"};
+    run_cmd("升级 dpm 自身", args, 1);
+}
 static void on_fix(GtkButton *b, gpointer d) {
     (void)b; (void)d;
     const char *args[] = {"fix-broken"};
@@ -653,6 +682,7 @@ static GtkWidget *build_packages_tab(void) {
         {"锁定", G_CALLBACK(on_hold), "flat"},
         {"解锁", G_CALLBACK(on_unhold), "flat"},
         {"升级全部", G_CALLBACK(on_upgrade), "suggested-action"},
+        {"升级 dpm 自身", G_CALLBACK(on_upgrade_dpm), "flat"},
         {"修复依赖", G_CALLBACK(on_fix), "flat"},
     };
     for (size_t i = 0; i < sizeof(btns)/sizeof(btns[0]); i++) {

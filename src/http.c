@@ -31,8 +31,8 @@ static double prog_now(void) {
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-/* 人类可读下载进度条：包名 [###---] 45% 剩余 8s —— \r 原地刷新。
-   label 是包名；末段显示预计剩余时间（ETA），而非速度。 */
+/* 人类可读下载进度条：包名 [###---] 45% 剩余 8s 1.2 MB/s —— \r 原地刷新。
+   label 是包名；末段同时显示预计剩余时间（ETA）与速度。 */
 /* force_complete: 收尾时强制 100% 并显示"完成" */
 static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dlnow, bool force_complete) {
     int pct = force_complete ? 100 : (dltotal > 0 ? (int)(dlnow * 100 / dltotal) : 0);
@@ -52,7 +52,12 @@ static void render_human_download(ProgCtx *pc, curl_off_t dltotal, curl_off_t dl
     } else {
         snprintf(eta, sizeof(eta), "计算中");
     }
-    printf("\r%s [%s] %3d%% 剩余 %s\033[K", pc->label, bar, pct, eta);
+    char spd[32];
+    if (force_complete)      snprintf(spd, sizeof(spd), "");
+    else if (speed >= 1024 * 1024) snprintf(spd, sizeof(spd), " %.2f MB/s", speed / 1024 / 1024);
+    else if (speed > 0)            snprintf(spd, sizeof(spd), " %.0f KB/s", speed / 1024);
+    else                           snprintf(spd, sizeof(spd), "");
+    printf("\r%s [%s] %3d%% 剩余 %s%s\033[K", pc->label, bar, pct, eta, spd);
     fflush(stdout);
 }
 
