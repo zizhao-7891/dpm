@@ -42,14 +42,14 @@ typedef struct {
     GtkWidget *window;
     GtkWidget *header;
     GtkWidget *search_entry;
-    GtkWidget *category_combo;   /* 顶部分类筛选下拉框 */
 
     /* 左侧导航 + 内容栈 */
     GtkWidget *nav_list;
     GtkWidget *stack;
-    char *category;              /* software | installed | upgradable */
+    char *category;              /* home | software | installed | upgradable | cat:devel ... */
 
     /* 软件页 */
+    GtkWidget *page_title;       /* 首页/分类标题 */
     GtkWidget *flow;             /* 卡片网格 */
     GtkWidget *detail_panel;     /* 右侧详情面板 */
     GtkWidget *detail_icon, *detail_name, *detail_ver, *detail_status;
@@ -94,6 +94,8 @@ static const char *DPM_CSS =
 ".nav row { padding: 10px 14px; border-radius: 8px; margin: 2px 6px; color: #5a6673; }"
 ".nav row:checked { background: #e8f1fd; color: #1a73e8; }"
 ".nav row label { font-weight: 600; }"
+".nav separator { background: #e4e8ee; min-height: 1px; }"
+".page-title { font-size: 20px; color: #20262e; }"
 ".card { background: #ffffff; border-radius: 12px; padding: 12px; margin: 6px; "
 "        border: 1px solid #e8ecf1; }"
 ".card:hover { border-color: #90caf9; box-shadow: 0 2px 10px rgba(26,115,232,0.16); }"
@@ -125,6 +127,7 @@ static const char *DPM_CSS =
 
 /* 系统主题模式（Breeze 等）：只做布局微调，配色交给系统主题 */
 static const char *DPM_CSS_MIN =
+".page-title { font-size: 18px; font-weight: bold; }"
 ".card { padding: 10px; margin: 4px; }"
 ".pkg-name { font-weight: bold; }"
 ".pkg-ver { font-size: 11px; opacity: 0.65; }"
@@ -568,18 +571,27 @@ static const char *section_group(const char *sec) {
     return "other";
 }
 
-static void on_category_changed(GtkComboBox *box, gpointer d) {
-    (void)box; (void)d;
-    const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
-    refresh_packages(text && *text ? text : NULL);
+/* 首页推荐软件包白名单（Debian/Ubuntu 常见的桌面应用） */
+static const char *const RECOMMENDED[] = {
+    "firefox", "firefox-esr", "chromium", "chromium-browser",
+    "libreoffice", "libreoffice-calc", "libreoffice-writer", "libreoffice-impress",
+    "gimp", "inkscape", "vlc", "mpv", "audacity", "kdenlive",
+    "code", "codium", "vim", "neovim", "emacs",
+    "htop", "btop", "neofetch", "curl", "wget", "git",
+    "thunderbird", "qbittorrent", "transmission-gtk", "flatpak",
+    "gparted", "timeshift", "obs-studio", "blender", NULL
+};
+
+static gboolean is_recommended(const char *name) {
+    return in_list(name, RECOMMENDED);
 }
 
 static void refresh_packages(const char *filter) {
+    /* category 决定当前视图：home=推荐，cat:xxx=某分类，其余为 all/页面过滤 */
+    gboolean is_home = g_app.category && !strcmp(g_app.category, "home");
     const char *sel_key = "all";
-    if (g_app.category_combo) {
-        int active = gtk_combo_box_get_active(GTK_COMBO_BOX(g_app.category_combo));
-        if (active >= 0 && active < NCATEGORIES) sel_key = CATEGORIES[active].key;
-    }
+    if (g_app.category && g_str_has_prefix(g_app.category, "cat:"))
+        sel_key = g_app.category + 4;
     GList *children = gtk_container_get_children(GTK_CONTAINER(g_app.flow));
     for (GList *l = children; l; l = l->next)
         gtk_widget_destroy(GTK_WIDGET(l->data));
@@ -594,6 +606,8 @@ static void refresh_packages(const char *filter) {
         if (filter && *filter) {
             if (!strcasestr(p->name, filter) && !(p->description && strcasestr(p->description, filter))) continue;
         }
+        /* 首页只显示推荐白名单；搜索时忽略白名单以便搜到任意包 */
+        if (is_home && !(filter && *filter) && !is_recommended(p->name)) continue;
         if (strcmp(sel_key, "all") && strcmp(section_group(p->section), sel_key)) continue;
         bool newest = true;
         for (size_t j = 0; j < g_ctx.pkg_cache_count; j++)
@@ -619,12 +633,25 @@ static void refresh_packages(const char *filter) {
         shown++;
     }
     installed_map_free(&installed);
-    const char *sel_label = "全部分类";
-    for (int k = 0; k < NCATEGORIES; k++)
-        if (!strcmp(sel_key, CATEGORIES[k].key)) { sel_label = CATEGORIES[k].label; break; }
-    gchar *msg = g_strdup_printf("分类「%s」：显示 %d 个软件包（索引共 %zu 个）", sel_label, shown, g_ctx.pkg_cache_count);
+    const char *view_label = "全部软件";
+    if (is_home) view_label = "首页推荐";
+    else {
+        for (int k = 0; k < NCATEGORIES; k++)
+            if (!strcmp(sel_key, CATEGORIES[k].key)) { view_label = CATEGORIES[k].label; break; }
+        if (!strcmp(sel_key, "all")) {
+            if (g_app.category && !strcmp(g_app.category, "installed")) view_label = "已安装";
+            else if (g_app.category && !strcmp(g_app.category, "upgradable")) view_label = "可升级";
+        }
+    }
+    gchar *msg = g_strdup_printf("%s：显示 %d 个软件包（索引共 %zu 个）", view_label, shown, g_ctx.pkg_cache_count);
     status_msg(msg);
     g_free(msg);
+
+    if (g_app.page_title) {
+        gchar *title = g_strdup_printf("<b>%s</b>", is_home ? "首页 · 精选推荐" : view_label);
+        gtk_label_set_markup(GTK_LABEL(g_app.page_title), title);
+        g_free(title);
+    }
 }
 
 /* ============ 回调 ============ */
@@ -822,6 +849,17 @@ static GtkWidget *build_detail_panel(void) {
 static GtkWidget *build_software_page(void) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
+    /* 页内大标题（首页/分类动态变化） */
+    g_app.page_title = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(g_app.page_title), "<b>首页 · 精选推荐</b>");
+    gtk_label_set_xalign(GTK_LABEL(g_app.page_title), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.page_title), "page-title");
+    gtk_widget_set_margin_start(g_app.page_title, 16);
+    gtk_widget_set_margin_end(g_app.page_title, 16);
+    gtk_widget_set_margin_top(g_app.page_title, 12);
+    gtk_widget_set_margin_bottom(g_app.page_title, 4);
+    gtk_box_pack_start(GTK_BOX(root), g_app.page_title, FALSE, FALSE, 0);
+
     /* 页内工具栏：升级/修复/升级dpm */
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(toolbar), "toolbar");
@@ -939,11 +977,25 @@ static void on_nav_activated(GtkListBox *box, GtkListBoxRow *row, gpointer d) {
         gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "tasks");
     } else {
         g_free(g_app.category);
-        g_app.category = g_strdup(page);  /* software | installed | upgradable */
+        g_app.category = g_strdup(page);  /* home | software | installed | upgradable | cat:xxx */
+        /* 切分类/首页时清空搜索框，避免上一页的关键字干扰 */
+        gtk_entry_set_text(GTK_ENTRY(g_app.search_entry), "");
         gtk_stack_set_visible_child_name(GTK_STACK(g_app.stack), "software");
-        const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
-        refresh_packages(text && *text ? text : NULL);
+        refresh_packages(NULL);
     }
+}
+
+/* 导航栏分组用的横线（不可选、不可点击） */
+static GtkWidget *make_nav_separator(void) {
+    GtkWidget *row = gtk_list_box_row_new();
+    gtk_widget_set_sensitive(row, FALSE);
+    GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_margin_start(sep, 12);
+    gtk_widget_set_margin_end(sep, 12);
+    gtk_widget_set_margin_top(sep, 6);
+    gtk_widget_set_margin_bottom(sep, 6);
+    gtk_container_add(GTK_CONTAINER(row), sep);
+    return row;
 }
 
 static GtkWidget *make_nav_row(const char *label, const char *icon, const char *page) {
@@ -1014,15 +1066,6 @@ int dpm_gui_main(int argc, char **argv) {
     g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
 
-    /* 分类筛选下拉框 */
-    g_app.category_combo = gtk_combo_box_text_new();
-    for (int i = 0; i < NCATEGORIES; i++)
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(g_app.category_combo), CATEGORIES[i].key, CATEGORIES[i].label);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(g_app.category_combo), 0);
-    g_signal_connect(g_app.category_combo, "changed", G_CALLBACK(on_category_changed), NULL);
-    gtk_widget_set_tooltip_text(g_app.category_combo, "按软件分类筛选");
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.category_combo);
-
     GtkWidget *local_btn = gtk_button_new_with_label("安装本地软件包");
     gtk_style_context_add_class(gtk_widget_get_style_context(local_btn), "suggested-action");
     g_signal_connect(local_btn, "clicked", G_CALLBACK(on_install_local), NULL);
@@ -1040,13 +1083,37 @@ int dpm_gui_main(int argc, char **argv) {
     gtk_style_context_add_class(gtk_widget_get_style_context(g_app.nav_list), "nav");
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(g_app.nav_list), GTK_SELECTION_SINGLE);
     g_signal_connect(g_app.nav_list, "row-activated", G_CALLBACK(on_nav_activated), NULL);
-    GtkWidget *r0 = make_nav_row("全部软件", "system-software-install", "software");
-    gtk_container_add(GTK_CONTAINER(g_app.nav_list), r0);
+
+    /* 首页 */
+    GtkWidget *r_home = make_nav_row("首页", "user-home", "home");
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), r_home);
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_separator());
+
+    /* 软件视图 */
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("全部软件", "system-software-install", "software"));
     gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("已安装", "applications-games", "installed"));
     gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("可升级", "software-update-available", "upgradable"));
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_separator());
+
+    /* 分类（Debian Section 大类） */
+    static const char *const CAT_ICONS[] = {
+        "applications-development", "accessories-text-editor", "network-workgroup",
+        "applications-graphics", "applications-games", "applications-system",
+        "system-file-manager", "applications-science", "applications-other"
+    };
+    for (int i = 1; i < NCATEGORIES; i++) {
+        char page[32];
+        snprintf(page, sizeof(page), "cat:%s", CATEGORIES[i].key);
+        gtk_container_add(GTK_CONTAINER(g_app.nav_list),
+                          make_nav_row(CATEGORIES[i].label, CAT_ICONS[i - 1], page));
+    }
+    gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_separator());
+
+    /* 系统功能 */
     gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("软件源", "network-workgroup", "sources"));
     gtk_container_add(GTK_CONTAINER(g_app.nav_list), make_nav_row("任务", "system-run", "tasks"));
-    gtk_list_box_select_row(GTK_LIST_BOX(g_app.nav_list), GTK_LIST_BOX_ROW(r0));
+
+    gtk_list_box_select_row(GTK_LIST_BOX(g_app.nav_list), GTK_LIST_BOX_ROW(r_home));
     gtk_container_add(GTK_CONTAINER(navscroll), g_app.nav_list);
     gtk_paned_pack1(GTK_PANED(mainpaned), navscroll, FALSE, TRUE);
 
@@ -1076,8 +1143,8 @@ int dpm_gui_main(int argc, char **argv) {
 
     gtk_widget_show_all(g_app.window);
     gtk_widget_set_visible(g_app.detail_panel, FALSE);
-    append_log("dpm 软件商店已启动。\n提示：点击卡片查看详情，或用顶部「安装本地软件包」安装 .deb。\n");
-    g_app.category = g_strdup("software");
+    append_log("dpm 软件商店已启动。\n提示：左侧可切换首页推荐 / 分类浏览，点击卡片查看详情，或用顶部「安装本地软件包」安装 .deb。\n");
+    g_app.category = g_strdup("home");
     refresh_packages(NULL);
     refresh_sources();
 
