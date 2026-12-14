@@ -153,6 +153,8 @@ int dpm_cli_main(int argc, char **argv) {
     int lockfd = -1;
     bool readonly = !dpm_cmd_needs_root((const char *const *)args, ac);
     if (!readonly) {
+        /* 部分精简系统无 /run/lock 目录，先确保存在（此处已提权为 root，可写） */
+        dpm_mkdir_p("/run/lock");
         lockfd = open(LOCK_FILE, O_RDWR | O_CREAT, 0666);
         if (lockfd < 0) { perror("无法打开锁文件"); free(args); return 1; }
         if (flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
