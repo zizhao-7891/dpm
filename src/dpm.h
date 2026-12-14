@@ -179,6 +179,7 @@ typedef struct {
 
 typedef struct {
     char *name, *version, *filename, *sha256, *description, *repo_uri;
+    char *section;          /* Debian Section（如 universe/devel），用于分类筛选 */
     char *predepends, *depends, *provides, *recommends, *conflicts, *breaks;
     bool is_meta;
     long size;              /* -1 表示未知 */

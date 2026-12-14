@@ -42,6 +42,7 @@ typedef struct {
     GtkWidget *window;
     GtkWidget *header;
     GtkWidget *search_entry;
+    GtkWidget *category_combo;   /* 顶部分类筛选下拉框 */
 
     /* 左侧导航 + 内容栈 */
     GtkWidget *nav_list;
@@ -520,7 +521,65 @@ static GtkWidget *make_card(const char *name, const char *ver, const char *desc,
 }
 
 /* ============ 刷新包列表 ============ */
+/* ============ 分类筛选 ============
+   按 Debian 索引的 Section 字段归为若干大类，与 Discover 的分类浏览一致。 */
+typedef struct { const char *key, *label; } CategoryDef;
+static const CategoryDef CATEGORIES[] = {
+    { "all",       "全部分类"     },
+    { "devel",     "开发工具"     },
+    { "office",    "办公与文本"   },
+    { "net",       "网络与通信"   },
+    { "graphics",  "图形与多媒体" },
+    { "games",     "游戏"         },
+    { "system",    "系统工具"     },
+    { "libs",      "库文件"       },
+    { "science",   "科学与教育"   },
+    { "other",     "其他"         },
+};
+static const int NCATEGORIES = (int)(sizeof(CATEGORIES) / sizeof(CATEGORIES[0]));
+
+static gboolean in_list(const char *s, const char *const *list) {
+    for (int i = 0; list[i]; i++) if (!strcmp(s, list[i])) return TRUE;
+    return FALSE;
+}
+
+/* 把 Section（可能形如 universe/devel）归一化到大类 key */
+static const char *section_group(const char *sec) {
+    if (!sec || !*sec) return "other";
+    const char *slash = strrchr(sec, '/');
+    const char *s = slash ? slash + 1 : sec;
+    static const char *devel[]    = {"devel","libdevel","python","perl","ruby","java","rust",
+                                     "haskell","ocaml","scheme","lisp","tcl","interpreters","debug",NULL};
+    static const char *office[]   = {"editors","text","doc","office",NULL};
+    static const char *net[]      = {"net","web","mail","news","comm","network",NULL};
+    static const char *graphics[] = {"graphics","x11","sound","video","multimedia",NULL};
+    static const char *games[]    = {"games",NULL};
+    static const char *system[]   = {"admin","kernel","shells","utils","misc","otherosfs",NULL};
+    static const char *libs[]     = {"libs","oldlibs",NULL};
+    static const char *science[]  = {"science","education","math","biology","physics",NULL};
+    if (in_list(s, devel))    return "devel";
+    if (in_list(s, office))   return "office";
+    if (in_list(s, net))      return "net";
+    if (in_list(s, graphics)) return "graphics";
+    if (in_list(s, games))    return "games";
+    if (in_list(s, system))   return "system";
+    if (in_list(s, libs))     return "libs";
+    if (in_list(s, science))  return "science";
+    return "other";
+}
+
+static void on_category_changed(GtkComboBox *box, gpointer d) {
+    (void)box; (void)d;
+    const char *text = gtk_entry_get_text(GTK_ENTRY(g_app.search_entry));
+    refresh_packages(text && *text ? text : NULL);
+}
+
 static void refresh_packages(const char *filter) {
+    const char *sel_key = "all";
+    if (g_app.category_combo) {
+        int active = gtk_combo_box_get_active(GTK_COMBO_BOX(g_app.category_combo));
+        if (active >= 0 && active < NCATEGORIES) sel_key = CATEGORIES[active].key;
+    }
     GList *children = gtk_container_get_children(GTK_CONTAINER(g_app.flow));
     for (GList *l = children; l; l = l->next)
         gtk_widget_destroy(GTK_WIDGET(l->data));
@@ -535,6 +594,7 @@ static void refresh_packages(const char *filter) {
         if (filter && *filter) {
             if (!strcasestr(p->name, filter) && !(p->description && strcasestr(p->description, filter))) continue;
         }
+        if (strcmp(sel_key, "all") && strcmp(section_group(p->section), sel_key)) continue;
         bool newest = true;
         for (size_t j = 0; j < g_ctx.pkg_cache_count; j++)
             if (dpm_streq(g_ctx.pkg_cache[j].name, p->name) &&
@@ -559,7 +619,10 @@ static void refresh_packages(const char *filter) {
         shown++;
     }
     installed_map_free(&installed);
-    gchar *msg = g_strdup_printf("共显示 %d 个软件包（索引共 %zu 个）", shown, g_ctx.pkg_cache_count);
+    const char *sel_label = "全部分类";
+    for (int k = 0; k < NCATEGORIES; k++)
+        if (!strcmp(sel_key, CATEGORIES[k].key)) { sel_label = CATEGORIES[k].label; break; }
+    gchar *msg = g_strdup_printf("分类「%s」：显示 %d 个软件包（索引共 %zu 个）", sel_label, shown, g_ctx.pkg_cache_count);
     status_msg(msg);
     g_free(msg);
 }
@@ -950,6 +1013,15 @@ int dpm_gui_main(int argc, char **argv) {
     GtkWidget *search_btn = gtk_button_new_from_icon_name("system-search", GTK_ICON_SIZE_BUTTON);
     g_signal_connect(search_btn, "clicked", G_CALLBACK(on_search), NULL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), search_btn);
+
+    /* 分类筛选下拉框 */
+    g_app.category_combo = gtk_combo_box_text_new();
+    for (int i = 0; i < NCATEGORIES; i++)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(g_app.category_combo), CATEGORIES[i].key, CATEGORIES[i].label);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(g_app.category_combo), 0);
+    g_signal_connect(g_app.category_combo, "changed", G_CALLBACK(on_category_changed), NULL);
+    gtk_widget_set_tooltip_text(g_app.category_combo, "按软件分类筛选");
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.category_combo);
 
     GtkWidget *local_btn = gtk_button_new_with_label("安装本地软件包");
     gtk_style_context_add_class(gtk_widget_get_style_context(local_btn), "suggested-action");

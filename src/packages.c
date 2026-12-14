@@ -98,7 +98,7 @@ static void collect_index_files(const char *dir, StrVec *out) {
 
 static void free_package(Package *p) {
     free(p->name); free(p->version); free(p->filename); free(p->sha256);
-    free(p->description); free(p->repo_uri);
+    free(p->description); free(p->repo_uri); free(p->section);
     free(p->predepends); free(p->depends); free(p->provides);
     free(p->recommends); free(p->conflicts); free(p->breaks);
     free(p->local_path);
@@ -146,13 +146,14 @@ void load_packages(DpmCtx *ctx) {
             p->sha256 = dpm_strdup(sm_get(f, "SHA256") ? sm_get(f, "SHA256") : "");
             p->description = dpm_strdup(sm_get(f, "Description") ? sm_get(f, "Description") : "");
             p->repo_uri = dpm_strdup(sourceuri);
+            const char *section = sm_get(f, "Section");
+            p->section = dpm_strdup(section ? section : "");
             p->predepends = dpm_strdup(sm_get(f, "Pre-Depends") ? sm_get(f, "Pre-Depends") : "");
             p->depends = dpm_strdup(sm_get(f, "Depends") ? sm_get(f, "Depends") : "");
             p->provides = dpm_strdup(sm_get(f, "Provides") ? sm_get(f, "Provides") : "");
             p->recommends = dpm_strdup(sm_get(f, "Recommends") ? sm_get(f, "Recommends") : "");
             p->conflicts = dpm_strdup(sm_get(f, "Conflicts") ? sm_get(f, "Conflicts") : "");
             p->breaks = dpm_strdup(sm_get(f, "Breaks") ? sm_get(f, "Breaks") : "");
-            const char *section = sm_get(f, "Section");
             const char *tags = sm_get(f, "Tag");
             p->is_meta = (section && !strcasecmp(section, "metapackages")) ||
                          (tags && strstr(tags, "role::metapackage"));
@@ -216,6 +217,7 @@ Package *select_candidates(const char *pattern, size_t *out_count) {
             dst->sha256 = dpm_strdup(best->sha256);
             dst->description = dpm_strdup(best->description);
             dst->repo_uri = dpm_strdup(best->repo_uri);
+            dst->section = dpm_strdup(best->section ? best->section : "");
             dst->predepends = dpm_strdup(best->predepends);
             dst->depends = dpm_strdup(best->depends);
             dst->provides = dpm_strdup(best->provides);
