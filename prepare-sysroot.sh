@@ -121,9 +121,9 @@ prepare() {
     [ -s "$index" ] || fetch_index "$arch" "$index"
     echo "  索引: $(wc -l < "$index") 行"
 
-    # 递归解析 curl + openssl + zlib + GTK3 及其依赖
+    # 递归解析 curl + openssl + zlib + GTK3 + libarchive 及其依赖
     local files
-    files=$(resolve_packages "$index" libcurl4-openssl-dev libssl-dev zlib1g-dev libgtk-3-dev)
+    files=$(resolve_packages "$index" libcurl4-openssl-dev libssl-dev zlib1g-dev libgtk-3-dev libarchive-dev)
 
     local count=0 fail=0
     while IFS= read -r fn; do

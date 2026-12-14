@@ -11,22 +11,25 @@ GUI ?= 1
 CURL_CFLAGS := $(shell pkg-config --cflags libcurl 2>/dev/null)
 CURL_LIBS   := $(shell pkg-config --libs libcurl 2>/dev/null)
 SSL_LIBS    := -lcrypto
+AR_CFLAGS   := $(shell pkg-config --cflags libarchive 2>/dev/null)
+AR_LIBS     := $(shell pkg-config --libs libarchive 2>/dev/null)
 GTK_CFLAGS  := $(shell pkg-config --cflags gtk+-3.0 2>/dev/null)
 GTK_LIBS    := $(shell pkg-config --libs gtk+-3.0 2>/dev/null)
 
 COMMON_SRC := src/util.c src/http.c src/deps.c src/packages.c src/dpkg.c \
-              src/solver.c src/deb.c src/sources.c src/repo.c src/commands.c src/state.c src/main.c
+              src/solver.c src/deb.c src/sources.c src/repo.c src/commands.c src/state.c \
+              src/main.c
 
 ifeq ($(GUI),1)
-SRC := $(COMMON_SRC) src/gui.c
+SRC := $(COMMON_SRC) src/gui.c src/ratings.c
 CFLAGS += -DWITH_GUI $(GTK_CFLAGS)
 LDLIBS += $(GTK_LIBS)
 else
 SRC := $(COMMON_SRC)
 endif
 
-CFLAGS += $(CURL_CFLAGS)
-LDLIBS += $(CURL_LIBS) $(SSL_LIBS) -lm
+CFLAGS += $(CURL_CFLAGS) $(AR_CFLAGS)
+LDLIBS += $(CURL_LIBS) $(SSL_LIBS) $(AR_LIBS) -lm
 
 TARGET := dpm
 PREFIX ?= /usr/local

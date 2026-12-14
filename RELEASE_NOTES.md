@@ -1,3 +1,10 @@
+# dpm v0.4.4 — 去外部解包依赖 + 软件评分
+
+- **libarchive 替换外部解包命令**：`extract_deb` 改用 libarchive 直接解 `control.tar.zst/xz/gz`，不再 fork `gzip/xz/zstd/tar`。实测在无 zstd、无 xz 命令的环境下仍能正常解析 .deb——彻底消除"缺压缩命令导致装包失败"的隐患
+- **软件评分**：详情面板新增「评分」区——显示平均分（`★★★☆☆ 3.0 分（3 人评分）`）+ 5 个可点击星按钮，点击即打分；卡片右下角显示平均分（如 `★4.0`）。评分持久化到 `~/.config/dpm/ratings`（遵循 XDG_CONFIG_HOME），改分自动覆盖（不重复计数）
+- 构建依赖变更：deb 依赖从 `xz-utils/gzip/bzip2` 改为 `libarchive13 | libarchive13t64`
+- 单测 29/29 通过，CLI/GUI 均编译通过，xvfb 实测评分显示/打分/持久化正常
+
 # dpm v0.4.3 — 首页推荐 + 分类并入左侧导航栏
 
 - **首页**：默认打开「首页」，展示一组精选推荐软件包（firefox / chromium / libreoffice / gimp / vim / git / htop 等常见应用），带「首页 · 精选推荐」大标题

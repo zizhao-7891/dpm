@@ -36,7 +36,7 @@ LIB_FLAGS=()
 while IFS= read -r tok; do [ -n "$tok" ] && LIB_FLAGS+=("$tok"); done < <(to_abs "$GTK_LIB_RAW")
 echo "  INC 参数数: ${#INC_FLAGS[@]}, LIB 参数数: ${#LIB_FLAGS[@]}"
 
-SRC="src/util.c src/http.c src/deps.c src/packages.c src/dpkg.c src/solver.c src/deb.c src/sources.c src/repo.c src/commands.c src/state.c src/gui.c src/main.c"
+SRC="src/util.c src/http.c src/deps.c src/packages.c src/dpkg.c src/solver.c src/deb.c src/sources.c src/repo.c src/commands.c src/state.c src/gui.c src/ratings.c src/main.c"
 
 cd "$ROOT"
 echo "==> 交叉编译 $ARCH (GTK GUI): $T-gcc"
@@ -48,7 +48,7 @@ $T-gcc -std=gnu11 -O2 --sysroot="$SYSROOT" \
     -o "$OUT" \
     $SRC \
     -L"$SYSROOT/lib/$T" -L"$SYSROOT/lib" \
-    -lcurl -lcrypto -lm \
+    -lcurl -lcrypto -larchive -lm \
     "${LIB_FLAGS[@]}"
 
 echo "OK: $OUT"

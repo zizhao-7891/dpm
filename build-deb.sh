@@ -144,7 +144,7 @@ Section: admin
 Priority: optional
 Architecture: $ARCH
 Maintainer: dpm maintainers
-Depends: libc6, dpkg, gpgv, xz-utils, gzip, bzip2, libcurl4, libssl3${GUI_DEP}
+Depends: libc6, dpkg, gpgv, libarchive13 | libarchive13t64, libcurl4, libssl3${GUI_DEP}
 Recommends: policykit-1 | pkexec
 Description: lightweight Debian package manager (C port + GTK GUI)
  A C port of dpm for signed Debian repositories with an optional GTK3 GUI.

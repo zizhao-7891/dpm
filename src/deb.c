@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <archive.h>
+#include <archive_entry.h>
 
 /* ============ RFC822 control 解析（供 deb.c 用）============ */
 static StrMap parse_control_first(const char *text) {
@@ -105,38 +107,71 @@ static int extract_ar(const char *deb, const char *workdir, char **control_out, 
     return 0;
 }
 
-/* ============ 解压 tar 到目录（用系统 tar）============ */
-static int decompress_tar(const char *archive, const char *workdir) {
-    const char *cmd = NULL;
-    if (dpm_endswith(archive, ".gz")) cmd = "gzip";
-    else if (dpm_endswith(archive, ".xz") || dpm_endswith(archive, ".lzma")) cmd = "xz";
-    else if (dpm_endswith(archive, ".bz2")) cmd = "bzip2";
-    else if (dpm_endswith(archive, ".zst")) cmd = "zstd";
-    else if (dpm_endswith(archive, ".lz4")) cmd = "lz4";
-    char *tarpath = NULL;
-    if (!cmd) tarpath = dpm_strdup(archive);
-    else {
-        tarpath = dpm_strcat2(archive, ".tar");
-        char *out = NULL;
-        if (asprintf(&out, "%s.tar", archive) >= 0) { free(tarpath); tarpath = out; }
-        const char *argv[] = {cmd, "-dc", archive, NULL};
-        if (dpm_run_to_file(argv, tarpath) != 0) { free(tarpath); return -1; }
+/* ============ 解压 tar 到目录（libarchive，自包含，无外部命令依赖）============
+   支持 gz/xz/lzma/bz2/zstd/lz4 等所有 libarchive 已知过滤器，且自动识别 tar 格式。
+   不再 fork 外部 gzip/xz/zstd/tar，即使系统缺这些命令也能解析 .deb。 */
+static int decompress_tar(const char *archive_path, const char *workdir) {
+    struct archive *a = archive_read_new();
+    struct archive *ext = archive_write_disk_new();
+    if (!a || !ext) {
+        if (a) archive_read_free(a);
+        if (ext) archive_write_free(ext);
+        return -1;
     }
-    /* 用 tar -xf 解包 */
-    char *sh = NULL;
-    /* 安全引用路径 */
-    char *q = malloc(strlen(tarpath) * 2 + 1); char *qp = q;
-    for (const char *p = tarpath; *p; p++) { if (*p == '\'') { strcpy(qp, "'\\''"); qp += 4; } else *qp++ = *p; }
-    *qp = '\0';
-    char *qd = malloc(strlen(workdir) * 2 + 1); char *qdp = qd;
-    for (const char *p = workdir; *p; p++) { if (*p == '\'') { strcpy(qdp, "'\\''"); qdp += 4; } else *qdp++ = *p; }
-    *qdp = '\0';
-    if (asprintf(&sh, "tar -xf '%s' -C '%s' 2>/dev/null", q, qd) >= 0) {
-        int rc = system(sh);
-        free(sh); free(q); free(qd);
-        if (rc != 0) { free(tarpath); return -1; }
-    } else { free(q); free(qd); free(tarpath); return -1; }
-    free(tarpath);
+    archive_read_support_filter_all(a);
+    archive_read_support_format_all(a);
+    /* 目标路径由 dpm_path_join 拼在 workdir 下，安全由我们自己保证；
+       不能开 NOABSOLUTEPATHS，否则我们设置的绝对目标路径会被 libarchive 拒绝。 */
+    archive_write_disk_set_options(ext, ARCHIVE_EXTRACT_TIME | ARCHIVE_EXTRACT_SECURE_NODOTDOT |
+                                        ARCHIVE_EXTRACT_SECURE_SYMLINKS);
+    archive_write_disk_set_standard_lookup(ext);
+
+    int rc = archive_read_open_filename(a, archive_path, 10240);
+    if (rc != ARCHIVE_OK) {
+        verbose_log("libarchive 打开失败: %s (%s)", archive_path, archive_error_string(a));
+        archive_read_free(a); archive_write_free(ext);
+        return -1;
+    }
+
+    struct archive_entry *entry;
+    while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
+        /* 把条目路径重定向到 workdir 下 */
+        const char *p = archive_entry_pathname(entry);
+        if (!p) continue;
+        char *dest = dpm_path_join(workdir, p);
+        if (!dest) { archive_read_free(a); archive_write_free(ext); return -1; }
+        archive_entry_set_pathname(entry, dest);
+        free(dest);
+
+        int hr = archive_write_header(ext, entry);
+        if (hr != ARCHIVE_OK) {
+            verbose_log("libarchive 写头失败: %s (%s)", archive_path, archive_error_string(ext));
+            archive_read_free(a); archive_write_free(ext);
+            return -1;
+        }
+        if (archive_entry_size(entry) > 0) {
+            const void *buff;
+            size_t size;
+            la_int64_t offset;
+            int rr;
+            while ((rr = archive_read_data_block(a, &buff, &size, &offset)) == ARCHIVE_OK) {
+                if (archive_write_data_block(ext, buff, size, offset) != ARCHIVE_OK) {
+                    verbose_log("libarchive 写数据失败: %s (%s)", archive_path, archive_error_string(ext));
+                    archive_read_free(a); archive_write_free(ext);
+                    return -1;
+                }
+            }
+            if (rr != ARCHIVE_EOF) {  /* 读取中途出错（非正常结束） */
+                verbose_log("libarchive 读数据失败: %s (%s)", archive_path, archive_error_string(a));
+                archive_read_free(a); archive_write_free(ext);
+                return -1;
+            }
+        }
+    }
+    archive_read_close(a);
+    archive_write_close(ext);
+    archive_read_free(a);
+    archive_write_free(ext);
     return 0;
 }
 

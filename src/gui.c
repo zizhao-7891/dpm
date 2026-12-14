@@ -9,6 +9,7 @@
 
 #define _GNU_SOURCE
 #include "dpm.h"
+#include "ratings.h"
 #include <gtk/gtk.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -55,6 +56,8 @@ typedef struct {
     GtkWidget *detail_icon, *detail_name, *detail_ver, *detail_status;
     GtkWidget *detail_desc, *detail_deps, *detail_size;
     GtkWidget *detail_install, *detail_remove;
+    GtkWidget *detail_rating_label;   /* 评分显示：★★★★☆ 4.2 (12人) */
+    GtkWidget *detail_stars[5];       /* 5 个打分星按钮 */
     char *detail_pkg;            /* 当前详情的包名（仓库包） */
     gboolean detail_is_local;    /* 详情是否为本地包 */
     Package *local_pkg;          /* 双击/选择的本地包（含 local_path） */
@@ -107,6 +110,11 @@ static const char *DPM_CSS =
 ".badge-ok     { background: #e6f4ea; color: #2e7d32; }"
 ".badge-upgrade{ background: #fef0e0; color: #e65100; }"
 ".badge-none   { background: #eef1f5; color: #78828f; }"
+".rating-label { font-size: 15px; color: #f5a623; }"
+".card-rating  { font-size: 11px; color: #f5a623; font-weight: 600; }"
+".star-btn { border: none; background: transparent; color: #f5a623; font-size: 20px; "
+"            padding: 0 2px; box-shadow: none; min-width: 0; }"
+".star-btn:hover { background: #fff5e0; }"
 "button { border-radius: 7px; padding: 6px 14px; font-weight: 600; box-shadow: none; }"
 "button.suggested-action { background: #1a73e8; color: #fff; border: none; }"
 "button.destructive-action { background: #e53935; color: #fff; border: none; }"
@@ -397,6 +405,42 @@ static void run_cmd(const char *desc, const char *const *args, int argc) {
 }
 
 /* ============ 详情面板 ============ */
+/* 把连续的 5 星按钮显示更新为当前评分（是否高亮） */
+static void update_rating_ui(const char *pkg) {
+    if (!pkg) return;
+    double avg; int count, user;
+    ratings_get(pkg, &avg, &count, &user);
+    gchar *txt;
+    if (count > 0) {
+        int full = (int)(avg + 0.5);
+        gchar stars[32] = {0};
+        for (int i = 0; i < 5; i++) strcat(stars, i < full ? "★" : "☆");
+        txt = g_strdup_printf("%s  %.1f 分（%d 人评分）", stars, avg, count);
+    } else {
+        txt = g_strdup("☆☆☆☆☆  暂无评分，来打第一个分吧");
+    }
+    gtk_label_set_text(GTK_LABEL(g_app.detail_rating_label), txt);
+    g_free(txt);
+    /* 星按钮：当前用户打过分则高亮到 user */
+    for (int i = 0; i < 5; i++) {
+        if (g_app.detail_stars[i])
+            gtk_button_set_label(GTK_BUTTON(g_app.detail_stars[i]), i < user ? "★" : "☆");
+    }
+}
+
+/* 点击星按钮打分 */
+static void on_rate_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    if (!g_app.detail_pkg) return;
+    int stars = GPOINTER_TO_INT(data);
+    if (ratings_set(g_app.detail_pkg, stars)) {
+        update_rating_ui(g_app.detail_pkg);
+        gchar *msg = g_strdup_printf("已为 %s 打分：%d 星", g_app.detail_pkg, stars);
+        status_msg(msg);
+        g_free(msg);
+    }
+}
+
 static void show_detail_panel(const Package *p, const char *status, gboolean is_local) {
     g_free(g_app.detail_pkg);
     g_app.detail_pkg = g_strdup(p->name);
@@ -427,6 +471,7 @@ static void show_detail_panel(const Package *p, const char *status, gboolean is_
     }
 
     gtk_widget_set_visible(g_app.detail_remove, !is_local);
+    update_rating_ui(g_app.detail_pkg);
     gtk_widget_set_visible(g_app.detail_panel, TRUE);
 }
 
@@ -514,8 +559,18 @@ static GtkWidget *make_card(const char *name, const char *ver, const char *desc,
     if (!strcmp(status, "已安装")) gtk_style_context_add_class(bc, "badge-ok");
     else if (!strcmp(status, "可升级")) gtk_style_context_add_class(bc, "badge-upgrade");
     else gtk_style_context_add_class(bc, "badge-none");
-    GtkWidget *badge_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget *badge_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(badge_box), badge, FALSE, FALSE, 0);
+    /* 卡片上显示平均分（若有） */
+    double avg; int cnt, usr;
+    ratings_get(name, &avg, &cnt, &usr);
+    if (cnt > 0) {
+        gchar *rt = g_strdup_printf("★ %.1f", avg);
+        GtkWidget *rate_l = gtk_label_new(rt);
+        gtk_style_context_add_class(gtk_widget_get_style_context(rate_l), "card-rating");
+        gtk_box_pack_end(GTK_BOX(badge_box), rate_l, FALSE, FALSE, 0);
+        g_free(rt);
+    }
     gtk_box_pack_start(GTK_BOX(inner), badge_box, FALSE, FALSE, 2);
 
     g_object_set_data_full(G_OBJECT(card), "pkg-name", g_strdup(name), g_free);
@@ -830,6 +885,27 @@ static GtkWidget *build_detail_panel(void) {
     gtk_label_set_xalign(GTK_LABEL(g_app.detail_size), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_size), "pkg-ver");
     gtk_box_pack_start(GTK_BOX(box), g_app.detail_size, FALSE, FALSE, 0);
+
+    /* 评分区：平均分 + 5 星打分按钮 */
+    GtkWidget *rate_head = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(rate_head), "<b>评分</b>");
+    gtk_label_set_xalign(GTK_LABEL(rate_head), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(rate_head), "detail-sec");
+    gtk_box_pack_start(GTK_BOX(box), rate_head, FALSE, FALSE, 0);
+
+    g_app.detail_rating_label = gtk_label_new("☆☆☆☆☆  暂无评分");
+    gtk_label_set_xalign(GTK_LABEL(g_app.detail_rating_label), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_rating_label), "rating-label");
+    gtk_box_pack_start(GTK_BOX(box), g_app.detail_rating_label, FALSE, FALSE, 0);
+
+    GtkWidget *star_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    for (int i = 0; i < 5; i++) {
+        g_app.detail_stars[i] = gtk_button_new_with_label("☆");
+        gtk_style_context_add_class(gtk_widget_get_style_context(g_app.detail_stars[i]), "star-btn");
+        g_signal_connect(g_app.detail_stars[i], "clicked", G_CALLBACK(on_rate_clicked), GINT_TO_POINTER(i + 1));
+        gtk_box_pack_start(GTK_BOX(star_box), g_app.detail_stars[i], FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(box), star_box, FALSE, FALSE, 0);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     g_app.detail_install = gtk_button_new_with_label("安装");
