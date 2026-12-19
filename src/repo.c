@@ -3,6 +3,8 @@
  */
 #define _GNU_SOURCE
 #include "dpm.h"
+#include <archive.h>
+#include <archive_entry.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <stdlib.h>
@@ -203,17 +205,60 @@ static char *select_index_path(const StrMap *sha, const RepositorySource *src,
     return chosen;
 }
 
-/* 解压到本地文件 */
+/* 解压到本地文件（libarchive 自包含，无外部 xz/gzip/bzip2/zstd 命令依赖）
+   ext 仅用于判断是否为裸压缩流；无压缩后缀时直接按普通文件拷贝。
+   支持 xz/lzma/gzip/bzip2/zstd/lz4 等 libarchive 已知过滤器。 */
 static bool decompress_to_file(const char *src, const char *dst, const char *ext) {
-    const char *cmd = NULL;
-    if (dpm_endswith(ext, ".xz") || dpm_endswith(ext, ".lzma")) cmd = "xz";
-    else if (dpm_endswith(ext, ".gz")) cmd = "gzip";
-    else if (dpm_endswith(ext, ".bz2")) cmd = "bzip2";
-    else if (dpm_endswith(ext, ".zst")) cmd = "zstd";
-    else if (dpm_endswith(ext, ".lz4")) cmd = "lz4";
-    if (!cmd) return dpm_copy_file(src, dst);
-    const char *argv[] = {cmd, "-dc", src, NULL};
-    return dpm_run_to_file(argv, dst) == 0;
+    bool compressed =
+        dpm_endswith(ext, ".xz")  || dpm_endswith(ext, ".lzma") ||
+        dpm_endswith(ext, ".gz")  || dpm_endswith(ext, ".bz2") ||
+        dpm_endswith(ext, ".zst") || dpm_endswith(ext, ".lz4");
+    if (!compressed) return dpm_copy_file(src, dst);
+
+    struct archive *a = archive_read_new();
+    if (!a) return false;
+    /* 索引是单个压缩流（非 tar 容器），必须用 format_raw + 全过滤器自动识别 */
+    archive_read_support_filter_all(a);
+    archive_read_support_format_raw(a);
+
+    if (archive_read_open_filename(a, src, 64 * 1024) != ARCHIVE_OK) {
+        verbose_log("libarchive 打开索引失败: %s (%s)", src, archive_error_string(a));
+        archive_read_free(a);
+        return false;
+    }
+
+    struct archive_entry *entry;
+    int r = archive_read_next_header(a, &entry);
+    if (r != ARCHIVE_OK && r != ARCHIVE_EOF) {
+        verbose_log("libarchive 读取索引头失败: %s (%s)", src, archive_error_string(a));
+        archive_read_close(a);
+        archive_read_free(a);
+        return false;
+    }
+
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        archive_read_close(a);
+        archive_read_free(a);
+        return false;
+    }
+
+    bool ok = true;
+    if (r == ARCHIVE_OK) {
+        char buf[65536];
+        la_ssize_t n;
+        while ((n = archive_read_data(a, buf, sizeof(buf))) > 0) {
+            if (fwrite(buf, 1, (size_t)n, out) != (size_t)n) { ok = false; break; }
+        }
+        if (n < 0) ok = false;
+    }
+    /* r == ARCHIVE_EOF：空压缩流，产出空索引文件也算成功 */
+
+    if (fclose(out) != 0) ok = false;
+    archive_read_close(a);
+    archive_read_free(a);
+    if (!ok) dpm_delete_file(dst);
+    return ok;
 }
 
 /* 更新单个索引，返回 true=下载, false=缓存命中, -1=失败 用 int 表示 */

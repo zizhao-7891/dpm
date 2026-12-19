@@ -1,3 +1,10 @@
+# dpm v0.4.5 — 修复无 xz 命令时索引更新全部失败
+
+- **修复**：v0.4.4 把 deb 解包换成 libarchive 并从依赖里移除 `xz-utils`，但仓库索引解压 `decompress_to_file()`（`repo.c`）仍 fork 外部 `xz -dc`/`gzip -dc` 命令。在缺少这些命令的系统（精简发行版 / 容器 / 新装环境）上，`main/contrib/non-free/.../Packages.xz` 全部报「无法解压包索引!」，最终「N 个索引更新失败」「软件包未在索引中找到」，导致无法安装任何软件
+- **方案**：索引解压同样改用 libarchive 自包含实现——`archive_read_support_filter_all()` + `archive_read_support_format_raw()` 直接解裸压缩流（xz/lzma/gz/bz2/zstd/lz4 全覆盖），彻底不依赖任何外部压缩命令，与 v0.4.4 的 deb 解包路径统一
+- 验证：libarchive 裸流解压真实 xz/gz 样本逐字节正确；清空索引缓存后 `dpm update` 重新下载解压全部 12 个索引成功、`dpm search` 能查到包；单测 29/29 通过，CLI/GUI 均编译通过
+- 建议用户：升级后先 `dpm update` 重建索引缓存（旧版本因解压失败未生成可用的索引）
+
 # dpm v0.4.4 — 去外部解包依赖 + 软件评分
 
 - **libarchive 替换外部解包命令**：`extract_deb` 改用 libarchive 直接解 `control.tar.zst/xz/gz`，不再 fork `gzip/xz/zstd/tar`。实测在无 zstd、无 xz 命令的环境下仍能正常解析 .deb——彻底消除"缺压缩命令导致装包失败"的隐患
